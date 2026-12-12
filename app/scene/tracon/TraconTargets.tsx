@@ -13,7 +13,12 @@ import { buildEdgeCompassRose } from './scope-geometry';
 import { useScopeTap } from './use-scope-tap';
 import { ScreenMarks, type ScreenMarkGlyph } from './ScreenMarks';
 import { SCOPE_COLORS, SCOPE_HISTORY_SHADES, scopeGreen } from './scope-colors';
-import { dataBlockKind, shortDataBlockLine, type AltitudeFilter } from './data-block';
+import {
+  dataBlockKind,
+  shortDataBlockLine,
+  toggleDataBlock,
+  type DataBlockOverride
+} from './data-block';
 import {
   type DataBlockToPlace,
   type ScreenBox,
@@ -198,14 +203,10 @@ function useLeaderDirections(
  * track lines, the blue target symbol with its position symbol, and a data
  * block on a leader line. In 3D also altitude stalks to the floor plane.
  *
- * The feed has no track ownership, so no track is owned here: as on a STARS
- * position that owns none of the traffic, associated tracks show a one-line
- * partial data block (altitude and ground speed), unassociated ones a
- * limited data block (altitude), and tracks above the altitude filter only
- * the target. Clicking a target toggles its full data block (callsign line),
- * as clicking a partial data block does in STARS. Leader directions are
- * picked per view so blocks do not overprint each other or other targets,
- * the way controllers offset them by hand.
+ * With no ownership feed, the scope uses a valid non-1200 squawk to show
+ * callsigns automatically. Taps can collapse those blocks or force others
+ * open, even outside the altitude filter. Leader directions are picked per
+ * view to reduce overlap with other blocks and targets.
  */
 export function TraconTargets({
   renderBuffers,
@@ -252,8 +253,12 @@ export function TraconTargets({
   useEffect(() => () => predictedTrackGeometry?.dispose(), [predictedTrackGeometry]);
   useEffect(() => () => stalkGeometry?.dispose(), [stalkGeometry]);
 
-  const [fullDataBlockHexes, setFullDataBlockHexes] = useState<ReadonlySet<string>>(
-    () => new Set()
+  const [blockOverrides, setBlockOverrides] = useState<ReadonlyMap<string, DataBlockOverride>>(
+    () => new Map()
+  );
+  const filter = useMemo(
+    () => ({ lowFeet: null, highFeet: altitudeFilterHighFeet }),
+    [altitudeFilterHighFeet]
   );
   const groupRef = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
@@ -271,21 +276,28 @@ export function TraconTargets({
     );
     const hex = index >= 0 ? renderBuffers.targetHexes[index] : undefined;
     if (!hex) return;
-    setFullDataBlockHexes((current) => {
-      const next = new Set(current);
-      if (!next.delete(hex)) next.add(hex);
+    const automatic = dataBlockKind(
+      renderBuffers.targetIdentity[index],
+      renderBuffers.targetAltitudeFeet[index],
+      undefined,
+      filter
+    );
+    setBlockOverrides((current) => {
+      const next = new Map(current);
+      const override = toggleDataBlock(automatic, current.get(hex));
+      if (override) next.set(hex, override);
+      else next.delete(hex);
       return next;
     });
   });
 
   const { symbols, blocks } = useMemo(() => {
-    const filter: AltitudeFilter = { lowFeet: null, highFeet: altitudeFilterHighFeet };
     const symbolStyle = { ...POSITION_SYMBOL_LABEL_STYLE, fontSizePx: 13 + characterSize.position };
     const symbolLabels: SceneLabel[] = [];
     const selectedBlocks: DataBlock[] = [];
     const fullBlocks: DataBlock[] = [];
     const shortBlocks: DataBlock[] = [];
-    const { targetPositions, targetHexes, targetAltitudeFeet, targetAssociated } = renderBuffers;
+    const { targetPositions, targetHexes, targetAltitudeFeet, targetIdentity } = renderBuffers;
     for (let i = 0; i < targetHexes.length; i += 1) {
       const position = [
         targetPositions[i * 3],
@@ -293,11 +305,11 @@ export function TraconTargets({
         targetPositions[i * 3 + 2]
       ] as const;
       symbolLabels.push({ text: POSITION_SYMBOL, position, style: symbolStyle });
-      const selected = fullDataBlockHexes.has(targetHexes[i]);
+      const override = blockOverrides.get(targetHexes[i]);
       const kind = dataBlockKind(
-        targetAssociated[i] === 1,
+        targetIdentity[i],
         targetAltitudeFeet[i],
-        selected,
+        override,
         filter,
         quickLook
       );
@@ -305,7 +317,7 @@ export function TraconTargets({
       const fields = renderBuffers.dataBlockFields[i];
       if (kind === 'full') {
         const lines = [renderBuffers.dataBlockIdents[i], fields];
-        (selected ? selectedBlocks : fullBlocks).push({
+        (override === 'full' ? selectedBlocks : fullBlocks).push({
           target: i,
           hex: targetHexes[i],
           position,
@@ -320,8 +332,8 @@ export function TraconTargets({
     return { symbols: symbolLabels, blocks: [...selectedBlocks, ...fullBlocks, ...shortBlocks] };
   }, [
     renderBuffers,
-    fullDataBlockHexes,
-    altitudeFilterHighFeet,
+    blockOverrides,
+    filter,
     brightness.limited,
     characterSize.position,
     quickLook

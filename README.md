@@ -118,7 +118,7 @@ Training note: this app is for education and familiarization, not for real-world
 
 ### TRACON radar scope (web)
 
-Choose **TRACON** or open `/?view=tracon-2d&tracon=N90` for New York. Use the bottom selector to switch facilities. Tap a blue target for its callsign, or turn on **QL ALL** to expand flight IDs within the altitude filter. **BRITE** and **CHAR SIZE** adjust the display. In 2D, choose **PLACE RR** and tap the map to center range rings on a location. **RR CNTR** resets them.
+Choose **TRACON** or open `/?view=tracon-2d&tracon=N90` for New York. Use the bottom selector to switch facilities. Flights with a reported squawk other than 1200 show their callsign by default within the altitude filter. Tap a blue target to expand or collapse its data block. **QL ALL** also shows flight IDs for 1200 and unknown squawks within the filter. **BRITE** and **CHAR SIZE** adjust the display. In 2D, choose **PLACE RR** and tap the map to center range rings on a location. **RR CNTR** resets them.
 
 The [scope guide](docs/rendering-tracon-scope.md) covers the FAA and simulator references, maps, display controls and limitations of ADS-B.
 

@@ -6,7 +6,7 @@ use arc_swap::ArcSwap;
 use rusqlite::Connection;
 use tracing::info;
 
-use approach_viz_core::traffic_query::rank_current_aircraft;
+use approach_viz_core::traffic_query::{rank_current_aircraft, Squawk};
 
 use super::types::{
     build_bounding_box, distance_nm, BoundingBox, HistoryTargetCandidate, QueryRequest,
@@ -216,6 +216,7 @@ pub(crate) fn bucket_start_ms(timestamp_ms: i64) -> i64 {
 pub(crate) struct TrackEntry {
     pub hex: String,
     pub flight: Option<String>,
+    pub squawk: Option<Squawk>,
     pub lat: f64,
     pub lon: f64,
     pub is_on_ground: bool,
@@ -555,6 +556,7 @@ fn query_current_tracks(
         candidates.push(TrafficAircraft {
             hex: track.hex.clone(),
             flight: track.flight.clone(),
+            squawk: track.squawk,
             lat: track.lat,
             lon: track.lon,
             is_on_ground: track.is_on_ground,
@@ -663,7 +665,7 @@ pub(crate) fn load_tracks(connection: &Connection) -> Result<Vec<TrackEntry>, St
             "SELECT hex, flight, is_on_ground, altitude_feet, ground_speed_kt,
                     track_deg, last_observed_at_ms, last_lat, last_lon,
                     last_point_ts_ms, last_point_lat, last_point_lon,
-                    last_point_altitude_feet, last_point_is_on_ground
+                    last_point_altitude_feet, last_point_is_on_ground, squawk
              FROM traffic_tracks",
         )
         .map_err(|e| e.to_string())?;
@@ -672,6 +674,7 @@ pub(crate) fn load_tracks(connection: &Connection) -> Result<Vec<TrackEntry>, St
             Ok(TrackEntry {
                 hex: row.get(0)?,
                 flight: row.get(1)?,
+                squawk: row.get::<_, Option<u16>>(14)?.and_then(Squawk::from_packed),
                 is_on_ground: row.get::<_, i64>(2)? == 1,
                 altitude_feet: row.get(3)?,
                 ground_speed_kt: row.get(4)?,
@@ -827,6 +830,7 @@ mod tests {
             TrackEntry {
                 hex: "NEAR".into(),
                 flight: None,
+                squawk: None,
                 lat: 40.0,
                 lon: -74.0,
                 is_on_ground: false,
@@ -843,6 +847,7 @@ mod tests {
             TrackEntry {
                 hex: "FAR".into(),
                 flight: None,
+                squawk: None,
                 lat: 50.0,
                 lon: -74.0,
                 is_on_ground: false,

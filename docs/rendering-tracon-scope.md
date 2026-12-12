@@ -77,17 +77,18 @@ The video maps are FAA data assembled once per facility on the server (`tracon-v
 
 - Only present airborne tracks: the scope's altitude filtering leaves surface traffic to the tower's surface display.
 - Fused-track target symbol: a blue disc with the position symbol on it. ADS-B carries no track ownership or flight plans, so every track is drawn as unowned (green) with `*`.
-- Per target the worker also returns its hex, altitude, and whether it broadcasts a flight ID. `TraconTargets` picks the data block on the main thread (`dataBlockKind`), so the altitude filter and selection need no worker round trip.
+- Per target the worker also returns its hex, altitude and identity status (no flight ID, identified, or tagged). `TraconTargets` picks the data block on the main thread (`dataBlockKind`), so the altitude filter and selection need no worker round trip.
 - History: up to HISTORY dots (default 5, at most 10) resampled from the trail at ≥ 0.3 NM spacing, about one radar update at approach speeds; each dot carries its age, and `ScreenMarks` colors it from five blue shades.
 - Predicted track lines (white) only with PTL ALL on, PTL LNTH minutes long, from track heading and ground speed.
-- Data blocks follow a STARS position that owns none of the traffic, which is what this app is:
-  - a track with a flight ID (standing in for an associated track) gets a one-line **partial data block**, altitude and ground speed (`045 21`);
-  - a track without one gets a **limited data block**, altitude only (`045`);
-  - both are drawn a step dimmer than full data blocks, as with the separate LDB brightness;
-  - a track above the altitude filter (ALT FIL, default `180`, lower limit `N99`) has no data block, only its target, so en-route overflights stop crowding the scope;
-  - clicking a target toggles its two-line **full data block** (as clicking a partial data block does in STARS), shown regardless of the filter: line 1 is the callsign, or the ICAO hex when the feed has none; line 2 is altitude in hundreds of feet (three digits, `---` when unreported), the blank handoff column, and ground speed in tens of knots (two digits, `--` when unreported). The feed has no aircraft type, so line 2 does not timeshare. Selections are session-only.
-- QL ALL shows full green blocks for all associated tracks within the altitude filter. It leaves individual selections intact. ADS-B has no control-position assignments, so Quick Look applies across the facility.
-- LDR DIR selects one of eight compass directions. LDR sets the length from 0 (no line) to 7. `dataBlockLayout` supplies matching text metrics and leader endpoints to rendering and placement. `placeDataBlocks` tries selected aircraft first, then Quick Look, then shorter blocks. A clear previous direction sticks until the preference changes. Placement avoids other targets, blocks, the status area and compass labels, penalizes clipping, and uses the least overlap when no direction is clear. Off-screen targets retain their direction but show no text. Dense clusters can still overlap, especially at facility range on phones.
+- The facility-wide scope uses a reported squawk other than `1200` as a proxy for a tag. The code does not establish control or flight-plan association.
+  - A tagged track with a flight ID gets a two-line **full data block** by default. The callsign appears above altitude and ground speed.
+  - A track with a flight ID and squawk `1200`, a missing code or an invalid code gets a one-line **partial data block** with altitude and ground speed (`045 21`).
+  - A target without a flight ID gets a **limited data block** with altitude only (`045`). Limited and partial blocks use the separate LDB brightness.
+  - Above the altitude filter (ALT FIL, default `180`, lower limit `N99`), only the target appears.
+  - Tap a target to collapse an automatic full block or to force a full block even outside the filter. Tap again to return to the default. When forced, a track without a callsign shows its ICAO hex. These overrides last for the session.
+  - Line 2 shows altitude in hundreds of feet (three digits, `---` when unreported), the blank handoff column and ground speed in tens of knots (two digits, `--` when unreported). The feed has no aircraft type, so line 2 does not timeshare.
+- QL ALL shows full green blocks for all tracks with flight IDs within the altitude filter. It leaves individual selections intact. ADS-B has no control-position assignments, so Quick Look applies across the facility.
+- LDR DIR selects one of eight compass directions. LDR sets the length from 0 (no line) to 7. `dataBlockLayout` supplies matching text metrics and leader endpoints to rendering and placement. `placeDataBlocks` tries selected aircraft first, then other full blocks, then shorter blocks. A clear previous direction sticks until the preference changes. Placement avoids other targets, blocks, the status area and compass labels, penalizes clipping, and uses the least overlap when no direction is clear. Off-screen targets retain their direction but show no text. Dense clusters can still overlap, especially at facility range on phones.
 - 3D only: altitude stalks from targets down to the floor plane.
 
 Altitude and ground speed come from the shared Rust render tracks (`RenderTrack::altitude_feet` / `ground_speed_kt`, exposed to WASM as `altitudeFeet` / `groundSpeedKt`, `NaN` when unreported). They are part of the render hash, so a speed-only change still reaches the scope.

@@ -31,14 +31,10 @@ function formatSpeedField(groundSpeedKt: number): string {
   return String(Math.min(99, tens)).padStart(2, '0');
 }
 
-/**
- * STARS data block kinds. No position owns a track here, so by default an
- * associated track (one with a flight ID, standing in for a flight plan)
- * gets a partial data block (altitude and ground speed) and an unassociated
- * one a limited data block (altitude). Selecting a target forces a full data
- * block, as clicking a partial data block does in STARS. A track outside the
- * altitude filter has no data block.
- */
+/** One byte per scope target. A tag is a display heuristic, independent of ownership. */
+export const TARGET_IDENTITY = { unknown: 0, identified: 1, tagged: 2 } as const;
+
+export type DataBlockOverride = 'full' | 'compact';
 export type DataBlockKind = 'full' | 'partial' | 'limited' | 'none';
 
 /** STARS altitude filter limits in feet; `null` low is `N99` (no lower limit). */
@@ -48,19 +44,29 @@ export interface AltitudeFilter {
 }
 
 export function dataBlockKind(
-  associated: boolean,
+  identity: number,
   altitudeFeet: number,
-  forcedFull: boolean,
+  override: DataBlockOverride | undefined,
   filter: AltitudeFilter,
   quickLook = false
 ): DataBlockKind {
-  if (forcedFull) return 'full';
+  if (override === 'full') return 'full';
   if (Number.isFinite(altitudeFeet)) {
     if (altitudeFeet > filter.highFeet) return 'none';
     if (filter.lowFeet !== null && altitudeFeet < filter.lowFeet) return 'none';
   }
-  if (associated && quickLook) return 'full';
-  return associated ? 'partial' : 'limited';
+  if (identity === TARGET_IDENTITY.unknown) return 'limited';
+  if (quickLook || (identity === TARGET_IDENTITY.tagged && override !== 'compact')) return 'full';
+  return 'partial';
+}
+
+/** Tapping twice restores the automatic setting, including after a squawk change. */
+export function toggleDataBlock(
+  automatic: DataBlockKind,
+  current: DataBlockOverride | undefined
+): DataBlockOverride | undefined {
+  const opposite = automatic === 'full' ? 'compact' : 'full';
+  return current === opposite ? undefined : opposite;
 }
 
 /** The one line of a partial (`045 21`) or limited (`045`) data block. */

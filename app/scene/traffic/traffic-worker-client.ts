@@ -28,7 +28,7 @@ export interface TrafficRenderBuffers {
   targetPositions: Float32Array;
   targetHexes: string[];
   targetAltitudeFeet: Float32Array;
-  targetAssociated: Uint8Array;
+  targetIdentity: Uint8Array;
   dataBlockIdents: string[];
   dataBlockFields: string[];
   historyDots: Float32Array;
@@ -54,7 +54,7 @@ export const EMPTY_TRAFFIC_RENDER_BUFFERS: TrafficRenderBuffers = {
   targetPositions: EMPTY_FLOAT32_ARRAY,
   targetHexes: EMPTY_STRINGS,
   targetAltitudeFeet: EMPTY_FLOAT32_ARRAY,
-  targetAssociated: EMPTY_UINT8_ARRAY,
+  targetIdentity: EMPTY_UINT8_ARRAY,
   dataBlockIdents: EMPTY_STRINGS,
   dataBlockFields: EMPTY_STRINGS,
   historyDots: EMPTY_FLOAT32_ARRAY,
@@ -136,7 +136,7 @@ export class TrafficWorkerClient extends ComlinkedWorkerClient<TrafficWorkerApi>
         targetPositions: result.targetPositions,
         targetHexes: result.targetHexes,
         targetAltitudeFeet: result.targetAltitudeFeet,
-        targetAssociated: result.targetAssociated,
+        targetIdentity: result.targetIdentity,
         dataBlockIdents: result.dataBlockIdents,
         dataBlockFields: result.dataBlockFields,
         historyDots: result.historyDots,

@@ -49,7 +49,8 @@ All workers use `Comlink.transfer()` to zero-copy transfer typed arrays (`ArrayB
 ## Traffic Runtime Wire Format
 
 - Runtime endpoint `/v1/traffic/adsbx` accepts `format=binary` and emits `application/vnd.approach-viz.traffic.v4`.
-- Payload layout (AVTR v4, SoA, FlatBuffers).
+- AVTR v4 uses FlatBuffers with parallel aircraft columns. The optional `ac_squawk` column holds four packed octal digits per aircraft (`uint16`, one digit per nibble, `0xffff` for missing). Older payloads without this column have unknown squawks. The runtime JSON field is a four-character string or `null`.
+- Both runtime and direct fallback read the [tar1090 binCraft squawk](https://github.com/wiedehopf/tar1090/blob/master/html/formatter.js) at byte 32, little-endian, only when byte 76 has bit 2 set. A current report replaces or clears the cached code. SQLite adds a nullable `squawk` column on first open of an older database.
 - Worker uses WASM to deserialize and merge/prune/project.
 - Main thread only constructs URLs/backfill policy; worker performs network fetch + decode for `ingestRuntime`.
 
@@ -70,6 +71,8 @@ All workers use `Comlink.transfer()` to zero-copy transfer typed arrays (`ArrayB
 - `pruneError(options)` — mark errored aircraft for pruning
 
 All methods return `TrafficWorkerResult` with render buffers transferred via `Comlink.transfer()`. The worker expands the WASM render SoA into upload-ready draw buffers (`buildTrafficDrawBuffers` in `app/scene/traffic/traffic-draw-buffers.ts`): trail line segments, one translation matrix per current aircraft in `InstancedMesh` layout, heading-tick segments, and the active track indices callsign labels read. Client wraps result into `TrafficProcessResult` with typed array views.
+
+WASM render flags use bit 0 for current presence, bit 1 for ground and bit 2 for a valid non-1200 squawk. The traffic worker combines bit 2 with flight ID availability in the TRACON `targetIdentity` buffer. The [scope](rendering-tracon-scope.md) uses it to choose the default data block.
 
 ## MRMS Worker Protocol
 

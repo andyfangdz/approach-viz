@@ -31,6 +31,9 @@ table TrafficPayload {
   hp_lat: [float32];
   hp_lon: [float32];
   hp_altitude_feet: [float32];
+
+  // Optional aircraft column appended for compatibility with earlier AVTR v4 payloads.
+  ac_squawk: [uint16]; // four packed octal digits, 0xffff = absent
 }
 
 root_type TrafficPayload;

@@ -22,7 +22,7 @@ export class WasmTrafficState {
      *    trailCounts: Uint32Array, hexes: string[], callsignLabels: (string|null)[],
      *    hash: number }`
      *
-     * `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround.
+     * `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround, bit 2 = valid non-1200 squawk.
      */
     build_render_tracks(ref_lat: number, ref_lon: number, airport_data: Float64Array, vertical_scale: number, apply_earth_curvature: boolean, show_departed_trails: boolean): any;
     /**

@@ -65,8 +65,9 @@ export function InfoPanel({
           )}
           <p>
             Blue dots show airborne ADS-B targets and their recent positions. The asterisk means
-            there is no ownership information. Tap a target to show or hide its callsign. QL ALL
-            shows all flight IDs within the altitude filter.
+            there is no ownership information. Flights reporting a squawk other than 1200 show their
+            callsign by default. Tap a target to expand or collapse its data block. QL ALL shows all
+            flight IDs within the altitude filter.
           </p>
           <p>
             <code>045 21</code> means 4,500 ft and 210 kt. Targets without flight IDs show altitude

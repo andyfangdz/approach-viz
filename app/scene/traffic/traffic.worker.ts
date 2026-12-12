@@ -43,7 +43,7 @@ export interface TrafficWorkerResult {
   targetPositions: Float32Array;
   targetHexes: string[];
   targetAltitudeFeet: Float32Array;
-  targetAssociated: Uint8Array;
+  targetIdentity: Uint8Array;
   dataBlockIdents: string[];
   dataBlockFields: string[];
   historyDots: Float32Array;
@@ -276,7 +276,7 @@ export class TrafficWorkerApi {
       targetPositions: scope.targetPositions,
       targetHexes: scope.targetHexes,
       targetAltitudeFeet: scope.targetAltitudeFeet,
-      targetAssociated: scope.targetAssociated,
+      targetIdentity: scope.targetIdentity,
       dataBlockIdents: scope.dataBlockIdents,
       dataBlockFields: scope.dataBlockFields,
       historyDots: scope.historyDots,
@@ -299,7 +299,7 @@ export class TrafficWorkerApi {
       draw.headingSegments.buffer as ArrayBuffer,
       scope.targetPositions.buffer as ArrayBuffer,
       scope.targetAltitudeFeet.buffer as ArrayBuffer,
-      scope.targetAssociated.buffer as ArrayBuffer,
+      scope.targetIdentity.buffer as ArrayBuffer,
       scope.historyDots.buffer as ArrayBuffer,
       scope.predictedTrackSegments.buffer as ArrayBuffer,
       scope.altitudeStalkSegments.buffer as ArrayBuffer
