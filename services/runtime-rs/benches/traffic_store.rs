@@ -179,6 +179,7 @@ impl Fleet {
             out.push(TrafficAircraft {
                 hex: format!("{:06x}", sim.id),
                 flight: sim.flight.clone(),
+                squawk: None,
                 lat: sim.lat,
                 lon: sim.lon,
                 is_on_ground: sim.on_ground,

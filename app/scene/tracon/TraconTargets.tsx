@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import type { TraconScopeSettings } from '@/app/app-client/types';
 import type { TrafficRenderBuffers } from '../traffic/traffic-worker-client';
 import { SceneLabels, type SceneLabel } from '../labels/SceneLabels';
 import {
@@ -8,26 +9,28 @@ import {
   POSITION_SYMBOL_LABEL_STYLE,
   SHORT_DATA_BLOCK_LABEL_STYLE
 } from '../labels/label-styles';
+import { buildEdgeCompassRose } from './scope-geometry';
+import { useScopeTap } from './use-scope-tap';
 import { ScreenMarks, type ScreenMarkGlyph } from './ScreenMarks';
-import { SCOPE_COLORS, SCOPE_HISTORY_SHADES } from './scope-colors';
-import { dataBlockKind, shortDataBlockLine, type AltitudeFilter } from './data-block';
+import { SCOPE_COLORS, SCOPE_HISTORY_SHADES, scopeGreen } from './scope-colors';
 import {
-  DATA_BLOCK_LINE_OFFSETS_PX,
-  dataBlockTextAnchor,
+  dataBlockKind,
+  shortDataBlockLine,
+  toggleDataBlock,
+  type DataBlockOverride
+} from './data-block';
+import {
+  type DataBlockToPlace,
+  type ScreenBox,
+  dataBlockLayout,
+  TARGET_SYMBOL_PX,
   LEADER_DIRECTIONS,
   placeDataBlocks
 } from './label-declutter';
 
 /** Fused-track target symbol: a filled blue disc under the position symbol. */
-const TARGET_GLYPH: ScreenMarkGlyph = { kind: 'dot', sizePx: 11 };
-const HISTORY_GLYPH: ScreenMarkGlyph = { kind: 'dot', sizePx: 6 };
-/** Leader line glyph per STARS leader direction. */
-const LEADER_GLYPHS: ScreenMarkGlyph[] = LEADER_DIRECTIONS.map(({ fromPx, toPx }) => ({
-  kind: 'leader',
-  sizePx: 1.25,
-  fromPx,
-  toPx
-}));
+const TARGET_GLYPH: ScreenMarkGlyph = { kind: 'dot', sizePx: TARGET_SYMBOL_PX };
+const HISTORY_GLYPH: ScreenMarkGlyph = { kind: 'dot', sizePx: 5 };
 const TARGET_COLORS = [SCOPE_COLORS.target] as const;
 const LEADER_COLORS = [SCOPE_COLORS.dataBlock] as const;
 const POSITION_SYMBOL = '*';
@@ -36,8 +39,6 @@ const POSITION_SYMBOL_SIZING = { mode: 'screen', offsetPx: [0, -1] } as const;
 const DATA_BLOCK_SIZING = { mode: 'screen' } as const;
 /** A click within this many CSS px of a target selects it. */
 const PICK_RADIUS_PX = 12;
-/** Pointer travel beyond this is a pan, not a click. */
-const CLICK_SLOP_PX = 5;
 
 const HISTORY_RENDER_ORDER = 950;
 const TARGET_RENDER_ORDER = 955;
@@ -101,7 +102,9 @@ interface DataBlock {
 function useLeaderDirections(
   blocks: readonly DataBlock[],
   targetPositions: Float32Array,
-  groupRef: RefObject<THREE.Group | null>
+  groupRef: RefObject<THREE.Group | null>,
+  layout: ReturnType<typeof dataBlockLayout>,
+  reserved: readonly ScreenBox[]
 ): readonly number[] {
   const [directions, setDirections] = useState<readonly number[]>([]);
   const previousByHex = useRef(new Map<string, number>());
@@ -110,6 +113,8 @@ function useLeaderDirections(
     width: number;
     height: number;
     blocks: readonly DataBlock[] | null;
+    layout?: ReturnType<typeof dataBlockLayout>;
+    reserved?: readonly ScreenBox[];
   }>({ view: new THREE.Matrix4(), width: 0, height: 0, blocks: null });
 
   useFrame(({ camera, size }) => {
@@ -121,18 +126,28 @@ function useLeaderDirections(
     const previous = last.current;
     if (
       previous.blocks === blocks &&
+      previous.layout === layout &&
+      previous.reserved === reserved &&
       previous.width === size.width &&
       previous.height === size.height &&
       previous.view.equals(view)
     ) {
       return;
     }
-    last.current = { view, width: size.width, height: size.height, blocks };
+    if (previous.layout?.preferred !== layout.preferred) previousByHex.current.clear();
+    last.current = { view, width: size.width, height: size.height, blocks, layout, reserved };
 
     const point = new THREE.Vector4();
     const toScreen = (x: number, y: number, z: number): readonly [number, number] | null => {
       point.set(x, y, z, 1).applyMatrix4(view);
-      if (point.w <= 0) return null;
+      if (
+        point.w <= 0 ||
+        Math.abs(point.x) > point.w ||
+        Math.abs(point.y) > point.w ||
+        Math.abs(point.z) > point.w
+      ) {
+        return null;
+      }
       return [
         ((point.x / point.w + 1) / 2) * size.width,
         ((1 - point.y / point.w) / 2) * size.height
@@ -149,19 +164,28 @@ function useLeaderDirections(
       );
       if (screen) otherTargets.push(screen);
     }
+    const candidates: DataBlockToPlace[] = blocks.map(({ hex, position, lines }) => {
+      return {
+        screen: toScreen(position[0], position[1], position[2]),
+        chars: Math.max(...lines.map((line) => line.length)),
+        lines: lines.length === 2 ? 2 : 1,
+        previous: previousByHex.current.get(hex) ?? null
+      };
+    });
     const placed = placeDataBlocks(
-      blocks.map(({ hex, position, lines }) => {
-        return {
-          screen: toScreen(position[0], position[1], position[2]),
-          chars: Math.max(...lines.map((line) => line.length)),
-          lines: lines.length === 2 ? 2 : 1,
-          previous: previousByHex.current.get(hex) ?? null
-        };
-      }),
-      otherTargets
+      candidates,
+      otherTargets,
+      layout,
+      [4, 4, size.width - 4, size.height - 4],
+      reserved
     );
     const remembered = new Map<string, number>();
-    blocks.forEach(({ hex }, index) => remembered.set(hex, placed[index]));
+    blocks.forEach(({ hex }, index) => {
+      remembered.set(hex, placed[index]);
+      // Off-screen aircraft keep their previous direction for re-entry but
+      // must not project orphan leaders or text back into the viewport.
+      if (!candidates[index].screen) placed[index] = -1;
+    });
     previousByHex.current = remembered;
     setDirections((current) =>
       current.length === placed.length && current.every((value, i) => value === placed[i])
@@ -179,24 +203,45 @@ function useLeaderDirections(
  * track lines, the blue target symbol with its position symbol, and a data
  * block on a leader line. In 3D also altitude stalks to the floor plane.
  *
- * The feed has no track ownership, so no track is owned here: as on a STARS
- * position that owns none of the traffic, associated tracks show a one-line
- * partial data block (altitude and ground speed), unassociated ones a
- * limited data block (altitude), and tracks above the altitude filter only
- * the target. Clicking a target toggles its full data block (callsign line),
- * as clicking a partial data block does in STARS. Leader directions are
- * picked per view so blocks do not overprint each other or other targets,
- * the way controllers offset them by hand.
+ * With no ownership feed, the scope uses a valid non-1200 squawk to show
+ * callsigns automatically. Taps can collapse those blocks or force others
+ * open, even outside the altitude filter. Leader directions are picked per
+ * view to reduce overlap with other blocks and targets.
  */
 export function TraconTargets({
   renderBuffers,
   showAltitudeStalks,
-  altitudeFilterHighFeet
+  settings
 }: {
   renderBuffers: TrafficRenderBuffers;
   showAltitudeStalks: boolean;
-  altitudeFilterHighFeet: number;
+  settings: TraconScopeSettings;
 }) {
+  const {
+    altitudeFilterHighFeet,
+    brightness,
+    characterSize,
+    leaderLength,
+    leaderDirection,
+    placingRings,
+    quickLook
+  } = settings;
+  const layout = useMemo(
+    () => dataBlockLayout(leaderDirection, leaderLength, characterSize.blocks),
+    [leaderDirection, leaderLength, characterSize.blocks]
+  );
+  const leaderGlyphs = useMemo(
+    () =>
+      layout.leaders.map(
+        ({ fromPx, toPx }): ScreenMarkGlyph => ({
+          kind: 'leader',
+          sizePx: 1,
+          fromPx,
+          toPx
+        })
+      ),
+    [layout]
+  );
   const predictedTrackGeometry = useMemo(
     () => segmentsGeometry(renderBuffers.predictedTrackSegments),
     [renderBuffers]
@@ -208,114 +253,148 @@ export function TraconTargets({
   useEffect(() => () => predictedTrackGeometry?.dispose(), [predictedTrackGeometry]);
   useEffect(() => () => stalkGeometry?.dispose(), [stalkGeometry]);
 
-  const [fullDataBlockHexes, setFullDataBlockHexes] = useState<ReadonlySet<string>>(
-    () => new Set()
+  const [blockOverrides, setBlockOverrides] = useState<ReadonlyMap<string, DataBlockOverride>>(
+    () => new Map()
+  );
+  const filter = useMemo(
+    () => ({ lowFeet: null, highFeet: altitudeFilterHighFeet }),
+    [altitudeFilterHighFeet]
   );
   const groupRef = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
-  const canvas = useThree((state) => state.gl.domElement);
-  const targetPositionsRef = useRef(renderBuffers.targetPositions);
-  targetPositionsRef.current = renderBuffers.targetPositions;
-  const targetHexesRef = useRef(renderBuffers.targetHexes);
-  targetHexesRef.current = renderBuffers.targetHexes;
-
-  useEffect(() => {
-    let down: { x: number; y: number; id: number } | null = null;
-    const handleDown = (event: PointerEvent) => {
-      down =
-        event.button === 0 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
-    };
-    const handleUp = (event: PointerEvent) => {
-      const start = down;
-      down = null;
-      const group = groupRef.current;
-      if (!start || !group || start.id !== event.pointerId) return;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;
-      const rect = canvas.getBoundingClientRect();
-      const index = pickTarget(
-        targetPositionsRef.current,
-        group.matrixWorld,
-        camera,
-        rect.width,
-        rect.height,
-        event.clientX - rect.left,
-        event.clientY - rect.top
-      );
-      const hex = index >= 0 ? targetHexesRef.current[index] : undefined;
-      if (!hex) return;
-      setFullDataBlockHexes((current) => {
-        const next = new Set(current);
-        if (!next.delete(hex)) next.add(hex);
-        return next;
-      });
-    };
-    canvas.addEventListener('pointerdown', handleDown);
-    canvas.addEventListener('pointerup', handleUp);
-    return () => {
-      canvas.removeEventListener('pointerdown', handleDown);
-      canvas.removeEventListener('pointerup', handleUp);
-    };
-  }, [camera, canvas]);
+  useScopeTap(!placingRings, (x, y, width, height) => {
+    const group = groupRef.current;
+    if (!group) return;
+    const index = pickTarget(
+      renderBuffers.targetPositions,
+      group.matrixWorld,
+      camera,
+      width,
+      height,
+      x,
+      y
+    );
+    const hex = index >= 0 ? renderBuffers.targetHexes[index] : undefined;
+    if (!hex) return;
+    const automatic = dataBlockKind(
+      renderBuffers.targetIdentity[index],
+      renderBuffers.targetAltitudeFeet[index],
+      undefined,
+      filter
+    );
+    setBlockOverrides((current) => {
+      const next = new Map(current);
+      const override = toggleDataBlock(automatic, current.get(hex));
+      if (override) next.set(hex, override);
+      else next.delete(hex);
+      return next;
+    });
+  });
 
   const { symbols, blocks } = useMemo(() => {
-    const filter: AltitudeFilter = { lowFeet: null, highFeet: altitudeFilterHighFeet };
+    const symbolStyle = { ...POSITION_SYMBOL_LABEL_STYLE, fontSizePx: 13 + characterSize.position };
     const symbolLabels: SceneLabel[] = [];
+    const selectedBlocks: DataBlock[] = [];
     const fullBlocks: DataBlock[] = [];
     const shortBlocks: DataBlock[] = [];
-    const { targetPositions, targetHexes, targetAltitudeFeet, targetAssociated } = renderBuffers;
+    const { targetPositions, targetHexes, targetAltitudeFeet, targetIdentity } = renderBuffers;
     for (let i = 0; i < targetHexes.length; i += 1) {
       const position = [
         targetPositions[i * 3],
         targetPositions[i * 3 + 1],
         targetPositions[i * 3 + 2]
       ] as const;
-      symbolLabels.push({ text: POSITION_SYMBOL, position, style: POSITION_SYMBOL_LABEL_STYLE });
+      symbolLabels.push({ text: POSITION_SYMBOL, position, style: symbolStyle });
+      const override = blockOverrides.get(targetHexes[i]);
       const kind = dataBlockKind(
-        targetAssociated[i] === 1,
+        targetIdentity[i],
         targetAltitudeFeet[i],
-        fullDataBlockHexes.has(targetHexes[i]),
-        filter
+        override,
+        filter,
+        quickLook
       );
-      if (kind === 'none') continue;
+      if (kind === 'none' || (kind !== 'full' && brightness.limited === 0)) continue;
       const fields = renderBuffers.dataBlockFields[i];
       if (kind === 'full') {
         const lines = [renderBuffers.dataBlockIdents[i], fields];
-        fullBlocks.push({ target: i, hex: targetHexes[i], position, lines });
+        (override === 'full' ? selectedBlocks : fullBlocks).push({
+          target: i,
+          hex: targetHexes[i],
+          position,
+          lines
+        });
       } else {
         const lines = [shortDataBlockLine(fields, kind)];
         shortBlocks.push({ target: i, hex: targetHexes[i], position, lines });
       }
     }
     // Selected (full) blocks claim their places first.
-    return { symbols: symbolLabels, blocks: [...fullBlocks, ...shortBlocks] };
-  }, [renderBuffers, fullDataBlockHexes, altitudeFilterHighFeet]);
+    return { symbols: symbolLabels, blocks: [...selectedBlocks, ...fullBlocks, ...shortBlocks] };
+  }, [
+    renderBuffers,
+    blockOverrides,
+    filter,
+    brightness.limited,
+    characterSize.position,
+    quickLook
+  ]);
 
-  const directions = useLeaderDirections(blocks, renderBuffers.targetPositions, groupRef);
+  // Reserve the status list and compass digits when placing data blocks.
+  // Keep the list estimate in sync with .stars-ssa (CSS px in the scope).
+  const size = useThree((state) => state.size);
+  const reserved = useMemo(() => {
+    const left = Math.max(36, Math.min(72, size.width * 0.04));
+    const top = size.width <= 730 ? 34 : 42;
+    const fontSize = 12 + characterSize.lists;
+    const boxes: ScreenBox[] = [[left, top, left + 10 * fontSize, top + 14 + 5 * fontSize]];
+    if (!showAltitudeStalks && brightness.compass > 0) {
+      for (const { x, y } of buildEdgeCompassRose(size.width, size.height).labels) {
+        boxes.push([x - 12, y - 6, x + 12, y + 6]);
+      }
+    }
+    return boxes;
+  }, [size, characterSize.lists, showAltitudeStalks, brightness.compass]);
+  const directions = useLeaderDirections(
+    blocks,
+    renderBuffers.targetPositions,
+    groupRef,
+    layout,
+    reserved
+  );
 
   const placedBlocks = useMemo(() => {
+    const fullStyle = {
+      ...DATA_BLOCK_LABEL_STYLE,
+      fontSizePx: layout.fontSize,
+      color: scopeGreen(brightness.full)
+    };
+    const shortStyle = {
+      ...SHORT_DATA_BLOCK_LABEL_STYLE,
+      fontSizePx: layout.fontSize,
+      color: scopeGreen(brightness.limited)
+    };
     const lineLabels: SceneLabel[] = [];
     const leaders = LEADER_DIRECTIONS.map((): number[] => []);
     blocks.forEach(({ position, lines }, index) => {
-      const direction = directions.length === blocks.length ? directions[index] : 0;
+      const direction = directions.length === blocks.length ? directions[index] : layout.preferred;
+      if (direction < 0) return;
       leaders[direction].push(...position);
-      const anchor = dataBlockTextAnchor(direction);
-      const offsets =
-        lines.length === 2 ? DATA_BLOCK_LINE_OFFSETS_PX.double : DATA_BLOCK_LINE_OFFSETS_PX.single;
-      const style = lines.length === 2 ? DATA_BLOCK_LABEL_STYLE : SHORT_DATA_BLOCK_LABEL_STYLE;
+      const anchor = layout.leaders[direction];
+      const style = lines.length === 2 ? fullStyle : shortStyle;
       lines.forEach((text, line) => {
         lineLabels.push({
           text,
           position,
           style,
           placement: {
-            offsetPx: [anchor.x, anchor.y + offsets[line]],
+            offsetPx: [anchor.x, anchor.y + ((lines.length - 1) / 2 - line) * layout.lineHeight],
             align: anchor.side > 0 ? 'start' : 'end'
           }
         });
       });
     });
     return { lineLabels, leaders: leaders.map((list) => new Float32Array(list)) };
-  }, [blocks, directions]);
+  }, [blocks, directions, layout, brightness.full, brightness.limited]);
 
   return (
     <group ref={groupRef}>
@@ -345,23 +424,27 @@ export function TraconTargets({
         stride={4}
         colors={SCOPE_HISTORY_SHADES}
         glyph={HISTORY_GLYPH}
+        opacity={brightness.history / 100}
         renderOrder={HISTORY_RENDER_ORDER}
       />
       <ScreenMarks
         positions={renderBuffers.targetPositions}
         colors={TARGET_COLORS}
         glyph={TARGET_GLYPH}
+        opacity={brightness.primary / 100}
         renderOrder={TARGET_RENDER_ORDER}
       />
-      {placedBlocks.leaders.map((positions, direction) => (
-        <ScreenMarks
-          key={LEADER_DIRECTIONS[direction].keypad}
-          positions={positions}
-          colors={LEADER_COLORS}
-          glyph={LEADER_GLYPHS[direction]}
-          renderOrder={LEADER_RENDER_ORDER}
-        />
-      ))}
+      {leaderLength > 0 &&
+        placedBlocks.leaders.map((positions, direction) => (
+          <ScreenMarks
+            key={LEADER_DIRECTIONS[direction].keypad}
+            positions={positions}
+            colors={LEADER_COLORS}
+            glyph={leaderGlyphs[direction]}
+            opacity={0.65}
+            renderOrder={LEADER_RENDER_ORDER}
+          />
+        ))}
       <SceneLabels labels={symbols} sizing={POSITION_SYMBOL_SIZING} />
       <SceneLabels labels={placedBlocks.lineLabels} sizing={DATA_BLOCK_SIZING} />
     </group>

@@ -49,6 +49,7 @@ impl<'a> TrafficPayload<'a> {
   pub const VT_HP_LAT: ::flatbuffers::VOffsetT = 44;
   pub const VT_HP_LON: ::flatbuffers::VOffsetT = 46;
   pub const VT_HP_ALTITUDE_FEET: ::flatbuffers::VOffsetT = 48;
+  pub const VT_AC_SQUAWK: ::flatbuffers::VOffsetT = 50;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -61,6 +62,7 @@ impl<'a> TrafficPayload<'a> {
   ) -> ::flatbuffers::WIPOffset<TrafficPayload<'bldr>> {
     let mut builder = TrafficPayloadBuilder::new(_fbb);
     builder.add_fetched_at_ms(args.fetched_at_ms);
+    if let Some(x) = args.ac_squawk { builder.add_ac_squawk(x); }
     if let Some(x) = args.hp_altitude_feet { builder.add_hp_altitude_feet(x); }
     if let Some(x) = args.hp_lon { builder.add_hp_lon(x); }
     if let Some(x) = args.hp_lat { builder.add_hp_lat(x); }
@@ -248,6 +250,13 @@ impl<'a> TrafficPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, f32>>>(TrafficPayload::VT_HP_ALTITUDE_FEET, None)}
   }
+  #[inline]
+  pub fn ac_squawk(&self) -> Option<::flatbuffers::Vector<'a, u16>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, u16>>>(TrafficPayload::VT_AC_SQUAWK, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for TrafficPayload<'_> {
@@ -279,6 +288,7 @@ impl ::flatbuffers::Verifiable for TrafficPayload<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, f32>>>("hp_lat", Self::VT_HP_LAT, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, f32>>>("hp_lon", Self::VT_HP_LON, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, f32>>>("hp_altitude_feet", Self::VT_HP_ALTITUDE_FEET, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, u16>>>("ac_squawk", Self::VT_AC_SQUAWK, false)?
      .finish();
     Ok(())
   }
@@ -307,6 +317,7 @@ pub struct TrafficPayloadArgs<'a> {
     pub hp_lat: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, f32>>>,
     pub hp_lon: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, f32>>>,
     pub hp_altitude_feet: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, f32>>>,
+    pub ac_squawk: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u16>>>,
 }
 impl<'a> Default for TrafficPayloadArgs<'a> {
   #[inline]
@@ -335,6 +346,7 @@ impl<'a> Default for TrafficPayloadArgs<'a> {
       hp_lat: None,
       hp_lon: None,
       hp_altitude_feet: None,
+      ac_squawk: None,
     }
   }
 }
@@ -437,6 +449,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TrafficPayloadBuilder<'a, 'b,
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(TrafficPayload::VT_HP_ALTITUDE_FEET, hp_altitude_feet);
   }
   #[inline]
+  pub fn add_ac_squawk(&mut self, ac_squawk: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , u16>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(TrafficPayload::VT_AC_SQUAWK, ac_squawk);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> TrafficPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     TrafficPayloadBuilder {
@@ -477,6 +493,7 @@ impl ::core::fmt::Debug for TrafficPayload<'_> {
       ds.field("hp_lat", &self.hp_lat());
       ds.field("hp_lon", &self.hp_lon());
       ds.field("hp_altitude_feet", &self.hp_altitude_feet());
+      ds.field("ac_squawk", &self.ac_squawk());
       ds.finish()
   }
 }

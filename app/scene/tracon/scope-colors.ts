@@ -15,12 +15,6 @@ export const SCOPE_HISTORY_SHADES = [
 
 export const SCOPE_COLORS = {
   background: '#000000',
-  /** Map A (shoreline, runways, finals). */
-  mapA: '#8c8c8c',
-  /** Map B (airspace boundaries), a step dimmer than map A. */
-  mapB: '#5a5a5a',
-  rangeRing: '#383838',
-  compass: '#8c8c8c',
   /** Fused-track target symbol. */
   target: '#1e78ff',
   /** Unowned data blocks, leader lines, and position symbols. */
@@ -44,3 +38,13 @@ export const SCOPE_WX_FILL = [
 /** Stipple per level: 0 none, 1 light, 2 dense. */
 export const SCOPE_WX_STIPPLE = [0, 1, 2, 0, 1, 2] as const;
 export const SCOPE_WX_STIPPLE_COLOR = '#c8c8c8';
+
+/** STARS BRITE groups scale the displayed channel bytes, not linear light. */
+export function scopeGray(percent: number): string {
+  const channel = Math.round((percent * 255) / 100);
+  return `rgb(${channel}, ${channel}, ${channel})`;
+}
+
+export function scopeGreen(percent: number): string {
+  return `rgb(0, ${Math.round((percent * 255) / 100)}, 0)`;
+}

@@ -14,6 +14,7 @@ User-interface layout, URL-driven state, options panel, mobile adaptations, and 
 - MRMS declutter mode is a query parameter: `?declutter=low`. Default (`all`) is omitted from URL. Values: `all`, `low`, `mid`, `high`.
 - ADS-B traffic history duration is a query parameter: `?historyMin=10`. Default (`3`) is omitted from URL. Values: integer 1–30.
 - ADS-B callsign label visibility is a query parameter: `?callsigns=1`. Default (`0` / off) is omitted from URL. Values: `0`, `1`.
+- In the web TRACON view, the facility selector, Approach button and panel controls occupy a bottom strip. The scope legend starts collapsed. Swipe the display control bar horizontally on narrow screens.
 - The TRACON radar view is a query parameter: `?view=tracon-2d` or `?view=tracon-3d`, written with the facility shown (`?tracon=N90`); the approach scene (default) omits both (`?view=scene` is accepted). Unknown facility IDs fall back to following the selected airport. See [TRACON scope](rendering-tracon-scope.md).
 - `?phaseMode`, `?declutter`, `?historyMin`, `?callsigns`, `?view`, and `?tracon` all override localStorage on page load (same precedence as `?layers=`).
 

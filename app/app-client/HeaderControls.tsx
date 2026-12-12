@@ -15,6 +15,7 @@ const TRACON_OPTIONS: TraconOption[] = TRACON_FACILITIES.map((facility) => ({
   label: `${facility.id} - ${facility.name}`
 }));
 const traconSelectStyles = createSelectStyles<TraconOption>();
+traconSelectStyles.menuPortal = (base) => ({ ...base, minWidth: 210, zIndex: 280 });
 
 export function HeaderControls({
   selectorsCollapsed,
@@ -55,7 +56,7 @@ export function HeaderControls({
     const observer = new ResizeObserver(report);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [selectorsCollapsed, onControlsHeightChange]);
+  }, [selectorsCollapsed, onControlsHeightChange, viewMode]);
   const [airportQuery, setAirportQuery] = useState('');
   const [approachQuery, setApproachQuery] = useState('');
   const [filteredAirportOptions, setFilteredAirportOptions] = useState(effectiveAirportOptions);
@@ -102,6 +103,57 @@ export function HeaderControls({
   }, [approachOptions, approachQuery]);
   const selectorsToggleLabel = selectorsCollapsed ? 'Show selectors' : 'Hide selectors';
 
+  if (viewMode === 'tracon') {
+    return (
+      <header
+        className={process.env.NODE_ENV === 'development' ? 'scope-console dev' : 'scope-console'}
+      >
+        <div className="logo-text">
+          Approach<span>Viz</span>
+        </div>
+        <button type="button" className="scope-exit" onClick={() => onViewModeSelected('scene')}>
+          <span aria-hidden="true">← </span>Approach
+        </button>
+        <div className="scope-facility">
+          <Select
+            aria-label="TRACON facility"
+            menuPlacement="top"
+            classNamePrefix="facility"
+            formatOptionLabel={(option, { context }) =>
+              context === 'menu' ? (
+                option.label
+              ) : (
+                <>
+                  {option.value}
+                  <span className="facility-name">{option.label.slice(option.value.length)}</span>
+                </>
+              )
+            }
+            instanceId="tracon-select"
+            inputId="tracon-select-input"
+            isClearable={false}
+            isSearchable
+            options={TRACON_OPTIONS}
+            value={TRACON_OPTIONS.find((option) => option.value === traconFacilityId) ?? null}
+            styles={traconSelectStyles}
+            placeholder="Select facility..."
+            maxMenuHeight={260}
+            menuPortalTarget={menuPortalTarget}
+            menuPosition="fixed"
+            onChange={(nextOption) => {
+              if (nextOption && nextOption.value !== traconFacilityId) {
+                onTraconFacilitySelected(nextOption.value);
+              }
+            }}
+          />
+        </div>
+        <span className="scope-warning" role="note">
+          Not official FAA data — Do not use for navigation
+        </span>
+      </header>
+    );
+  }
+
   return (
     <header>
       <div className="header-row">
@@ -144,32 +196,6 @@ export function HeaderControls({
 
       {!selectorsCollapsed && (
         <div className="controls" ref={controlsRef}>
-          {viewMode === 'tracon' && (
-            <div className="control-group">
-              <label>TRACON Facility</label>
-              <div className="library-select">
-                <Select
-                  instanceId="tracon-select"
-                  inputId="tracon-select-input"
-                  isClearable={false}
-                  isSearchable
-                  options={TRACON_OPTIONS}
-                  value={TRACON_OPTIONS.find((option) => option.value === traconFacilityId) ?? null}
-                  styles={traconSelectStyles}
-                  placeholder="Select facility..."
-                  maxMenuHeight={260}
-                  menuPortalTarget={menuPortalTarget}
-                  menuPosition="fixed"
-                  onChange={(nextOption) => {
-                    if (nextOption && nextOption.value !== traconFacilityId) {
-                      onTraconFacilitySelected(nextOption.value);
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
           {viewMode === 'scene' && (
             <>
               <div className="control-group">
@@ -258,8 +284,8 @@ export function HeaderControls({
               </button>
               <button
                 type="button"
-                className={`surface-toggle-button ${viewMode === 'tracon' ? 'active' : ''}`}
-                aria-pressed={viewMode === 'tracon'}
+                className="surface-toggle-button"
+                aria-pressed={false}
                 onClick={() => onViewModeSelected('tracon')}
               >
                 TRACON

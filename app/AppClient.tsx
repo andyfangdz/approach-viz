@@ -167,7 +167,7 @@ const SURFACE_LEGEND_LABELS = {
 
 interface MainContentStyle extends CSSProperties {
   '--controls-overlay-offset': string;
-  '--stars-dcb-top': string;
+  '--stars-dcb-height': string;
 }
 
 export function AppClient({
@@ -179,6 +179,7 @@ export function AppClient({
 }: AppClientProps) {
   const [selectorsCollapsed, setSelectorsCollapsed] = useState(false);
   const [controlsOverlayHeight, setControlsOverlayHeight] = useState(0);
+  const [scopeLegendOpen, setScopeLegendOpen] = useState(false);
   const [legendCollapsed, setLegendCollapsed] = useState(false);
   const [optionsCollapsed, setOptionsCollapsed] = useState(true);
   const [layersCollapsed, setLayersCollapsed] = useState(true);
@@ -214,7 +215,12 @@ export function AppClient({
   const [scopeSettingsFacility, setScopeSettingsFacility] = useState<string | null>(null);
   if (traconScene && traconScene.facilityId !== scopeSettingsFacility) {
     setScopeSettingsFacility(traconScene.facilityId);
-    setScopeSettings((current) => ({ ...current, rangeNm: clampRange(traconScene.rangeNm) }));
+    setScopeSettings((current) => ({
+      ...current,
+      rangeNm: clampRange(traconScene.rangeNm),
+      placingRings: false,
+      ringCenter: null
+    }));
   }
   const [shorelineStatus, setShorelineStatus] = useState<ShorelineStatus>('loading');
   const patchScopeSettings = useCallback(
@@ -222,6 +228,17 @@ export function AppClient({
       setScopeSettings((current) => ({ ...current, ...patch })),
     []
   );
+  const handlePlaceRings = useCallback((center: readonly [number, number]) => {
+    setScopeSettings((current) => ({
+      ...current,
+      ringCenter: center,
+      placingRings: false,
+      ringSpacingNm: current.ringSpacingNm || 10,
+      brightness: current.brightness.rings
+        ? current.brightness
+        : { ...current.brightness, rings: 15 }
+    }));
+  }, []);
   const handleScopeRangeChange = useCallback(
     (rangeNm: number) => patchScopeSettings({ rangeNm: clampRange(rangeNm) }),
     [patchScopeSettings]
@@ -361,18 +378,14 @@ export function AppClient({
     options.useParsedMissedClimbGradient && hasParsedMissedClimbRequirement
       ? sceneData.missedApproachClimbRequirement
       : null;
-  const surfaceLegendClass: 'plate' | 'satellite' | 'terrain' | 'map' | 'tracon' = isTracon
-    ? 'tracon'
-    : surface.plateOverlayEnabled && hasApproachPlate
+  const surfaceLegendClass =
+    surface.plateOverlayEnabled && hasApproachPlate
       ? 'plate'
       : surface.surfaceMode === 'satellite' || surface.surfaceMode === '3dmap'
         ? 'satellite'
-        : surface.surfaceMode === 'map'
-          ? 'map'
-          : 'terrain';
-  const surfaceLegendLabel = isTracon
-    ? `${traconScene?.facilityId ?? traconFacilityId} Scope (${options.traconDimension.toUpperCase()})`
-    : surface.plateOverlayEnabled && hasApproachPlate
+        : surface.surfaceMode;
+  const surfaceLegendLabel =
+    surface.plateOverlayEnabled && hasApproachPlate
       ? `FAA Plate + ${SURFACE_LEGEND_LABELS[surface.surfaceMode]}`
       : SURFACE_LEGEND_LABELS[surface.surfaceMode];
 
@@ -428,12 +441,12 @@ export function AppClient({
 
   const mainContentStyle: MainContentStyle = {
     // In the TRACON view the DCB takes the top row; floating controls sit below it.
-    '--controls-overlay-offset': `${controlsOverlayHeight + (isTracon ? STARS_DCB_HEIGHT_PX : 0)}px`,
-    '--stars-dcb-top': `${controlsOverlayHeight}px`
+    '--controls-overlay-offset': `${isTracon ? STARS_DCB_HEIGHT_PX : controlsOverlayHeight}px`,
+    '--stars-dcb-height': `${STARS_DCB_HEIGHT_PX}px`
   };
 
   return (
-    <div className="app">
+    <div className={isTracon ? 'app scope-app' : 'app'}>
       <HeaderControls
         selectorsCollapsed={selectorsCollapsed}
         onToggleSelectors={() => setSelectorsCollapsed((current) => !current)}
@@ -462,7 +475,10 @@ export function AppClient({
         chartType={surface.chartType}
         onChartTypeSelected={handleChartTypeSelected}
         viewMode={options.viewMode}
-        onViewModeSelected={(mode) => options.updateOption('viewMode', mode)}
+        onViewModeSelected={(mode) => {
+          patchScopeSettings({ placingRings: false });
+          options.updateOption('viewMode', mode);
+        }}
         traconFacilityId={traconFacilityId}
         onTraconFacilitySelected={(facilityId) =>
           options.updateOption('traconFacilityId', facilityId)
@@ -477,83 +493,100 @@ export function AppClient({
         )}
         {traconLoading && <div className="loading">Loading {traconFacilityId}...</div>}
 
-        {!airport ? (
-          <div className="loading">No airport data available</div>
-        ) : (
-          <SceneCanvas
-            airport={airport}
-            sceneData={sceneData}
-            contextApproach={contextApproach}
-            waypoints={waypoints}
-            verticalScale={options.verticalScale}
-            terrainRadiusNm={options.terrainRadiusNm}
-            flattenBathymetry={options.flattenBathymetry}
-            layers={options.layers}
-            hideGroundTraffic={options.hideGroundTraffic}
-            showTrafficCallsigns={options.showTrafficCallsigns}
-            hideGroundTrafficCallsigns={options.hideGroundTrafficCallsigns}
-            showDepartedTrafficTrails={options.showDepartedTrafficTrails}
-            trafficHistoryMinutes={options.trafficHistoryMinutes}
-            nexradMinDbz={options.nexradMinDbz}
-            nexradOpacity={options.nexradOpacity}
-            nexradDeclutterMode={options.nexradDeclutterMode}
-            nexradPhaseMode={options.nexradPhaseMode}
-            nexradSurfaceMosaicDrape={options.nexradSurfaceMosaicDrape}
-            nexradSurfaceMosaicProduct={options.nexradSurfaceMosaicProduct}
-            nexradCrossSectionHeadingDeg={options.nexradCrossSectionHeadingDeg}
-            nexradCrossSectionRangeNm={options.nexradCrossSectionRangeNm}
-            obstacleRadiusNm={options.obstacleRadiusNm}
-            obstacleMinAglFeet={options.obstacleMinAglFeet}
-            showObstacleLabels={options.showObstacleLabels}
-            surfaceMode={surface.surfaceMode}
-            plateOverlayEnabled={surface.plateOverlayEnabled}
-            chartType={surface.chartType}
-            satelliteRetryNonce={surface.satelliteRetryNonce}
-            satelliteRetryCount={surface.satelliteRetryCount}
-            surfaceErrorMessage={surface.surfaceErrorMessage}
-            recenterNonce={recenterNonce}
-            cameraControlMode={options.cameraControlMode}
-            viewMode={options.viewMode}
-            traconDimension={options.traconDimension}
-            traconScene={traconScene}
-            traconScopeSettings={scopeSettings}
-            onTraconScopeRangeChange={handleScopeRangeChange}
-            onShorelineStatusChange={setShorelineStatus}
-            retinaRendering={options.retinaRendering}
-            missedApproachStartAltitudeFeet={missedApproachStartAltitudeFeet}
-            minimumsLabel={minimumsLabel}
-            missedApproachClimbRequirement={effectiveMissedApproachClimbRequirement}
-            onSatelliteRuntimeError={surface.handleSatelliteRuntimeError}
-            onNexradDebugChange={setNexradDebug}
-            onTrafficDebugChange={setTrafficDebug}
-            onChartDebugChange={setChartDebug}
-            onObstacleStatsChange={setObstacleStats}
-          />
-        )}
-
         <div
-          className={`faa-disclaimer ${selectedApproachOption?.source === 'historical' ? 'historical' : ''}`}
-          role="note"
+          className={
+            isTracon
+              ? `scope-viewport${scopeSettings.placingRings ? ' placing' : ''}`
+              : 'scene-viewport'
+          }
         >
-          {selectedApproachOption?.source === 'historical'
-            ? `Historical/decommissioned training procedure${selectedApproachOption.sourceCycle ? ` — FAA cycle ${selectedApproachOption.sourceCycle}` : ''} — Do not use for navigation`
-            : 'Not official FAA data — Do not use for navigation'}
+          {!airport ? (
+            <div className="loading">No airport data available</div>
+          ) : (
+            <SceneCanvas
+              airport={airport}
+              sceneData={sceneData}
+              contextApproach={contextApproach}
+              waypoints={waypoints}
+              verticalScale={options.verticalScale}
+              terrainRadiusNm={options.terrainRadiusNm}
+              flattenBathymetry={options.flattenBathymetry}
+              layers={options.layers}
+              hideGroundTraffic={options.hideGroundTraffic}
+              showTrafficCallsigns={options.showTrafficCallsigns}
+              hideGroundTrafficCallsigns={options.hideGroundTrafficCallsigns}
+              showDepartedTrafficTrails={options.showDepartedTrafficTrails}
+              trafficHistoryMinutes={options.trafficHistoryMinutes}
+              nexradMinDbz={options.nexradMinDbz}
+              nexradOpacity={options.nexradOpacity}
+              nexradDeclutterMode={options.nexradDeclutterMode}
+              nexradPhaseMode={options.nexradPhaseMode}
+              nexradSurfaceMosaicDrape={options.nexradSurfaceMosaicDrape}
+              nexradSurfaceMosaicProduct={options.nexradSurfaceMosaicProduct}
+              nexradCrossSectionHeadingDeg={options.nexradCrossSectionHeadingDeg}
+              nexradCrossSectionRangeNm={options.nexradCrossSectionRangeNm}
+              obstacleRadiusNm={options.obstacleRadiusNm}
+              obstacleMinAglFeet={options.obstacleMinAglFeet}
+              showObstacleLabels={options.showObstacleLabels}
+              surfaceMode={surface.surfaceMode}
+              plateOverlayEnabled={surface.plateOverlayEnabled}
+              chartType={surface.chartType}
+              satelliteRetryNonce={surface.satelliteRetryNonce}
+              satelliteRetryCount={surface.satelliteRetryCount}
+              surfaceErrorMessage={surface.surfaceErrorMessage}
+              recenterNonce={recenterNonce}
+              cameraControlMode={options.cameraControlMode}
+              viewMode={options.viewMode}
+              traconDimension={options.traconDimension}
+              traconScene={traconScene}
+              traconScopeSettings={scopeSettings}
+              onPlaceRings={handlePlaceRings}
+              onTraconScopeRangeChange={handleScopeRangeChange}
+              onShorelineStatusChange={setShorelineStatus}
+              retinaRendering={options.retinaRendering}
+              missedApproachStartAltitudeFeet={missedApproachStartAltitudeFeet}
+              minimumsLabel={minimumsLabel}
+              missedApproachClimbRequirement={effectiveMissedApproachClimbRequirement}
+              onSatelliteRuntimeError={surface.handleSatelliteRuntimeError}
+              onNexradDebugChange={setNexradDebug}
+              onTrafficDebugChange={setTrafficDebug}
+              onChartDebugChange={setChartDebug}
+              onObstacleStatsChange={setObstacleStats}
+            />
+          )}
+
+          {isTracon2d && scopeSettings.brightness.compass > 0 && (
+            <EdgeCompassRose brightness={scopeSettings.brightness.compass} />
+          )}
         </div>
 
-        {showMrmsLoadingIndicator && (
+        {!isTracon && (
+          <div
+            className={`faa-disclaimer ${selectedApproachOption?.source === 'historical' ? 'historical' : ''}`}
+            role="note"
+          >
+            {selectedApproachOption?.source === 'historical'
+              ? `Historical/decommissioned training procedure${selectedApproachOption.sourceCycle ? ` — FAA cycle ${selectedApproachOption.sourceCycle}` : ''} — Do not use for navigation`
+              : 'Not official FAA data — Do not use for navigation'}
+          </div>
+        )}
+
+        {showMrmsLoadingIndicator && !isTracon2d && (
           <div className="mrms-loading-indicator" role="status" aria-live="polite">
             <span className="mrms-loading-spinner" aria-hidden="true" />
             <span>Loading MRMS...</span>
           </div>
         )}
 
-        {isTracon2d && <EdgeCompassRose insetTopPx={controlsOverlayHeight + STARS_DCB_HEIGHT_PX} />}
         {isTracon && (
           <StarsDcb
             settings={scopeSettings}
             onSettingsChange={patchScopeSettings}
             dimension={options.traconDimension}
-            onDimensionChange={(dimension) => options.updateOption('traconDimension', dimension)}
+            onDimensionChange={(dimension) => {
+              patchScopeSettings({ placingRings: false });
+              options.updateOption('traconDimension', dimension);
+            }}
             shorelineStatus={shorelineStatus}
             wxAvailableLevels={availableWxLevels(nexradDebug.surfaceMosaicMaxDbz)}
             airspaceLayerVisible={options.layers.airspace}
@@ -561,6 +594,11 @@ export function AppClient({
         )}
         {isTracon && (
           <StarsSsa
+            facilityId={traconFacilityId}
+            wxLoading={showMrmsLoadingIndicator}
+            wxError={nexradDebug.error}
+            wxStale={nexradDebug.stale}
+            trafficPending={options.layers.adsb && !trafficDebug.lastPollAt}
             settings={scopeSettings}
             wxAvailableLevels={availableWxLevels(nexradDebug.surfaceMosaicMaxDbz)}
             showWeather={isTracon2d}
@@ -606,8 +644,12 @@ export function AppClient({
         />
 
         <InfoPanel
-          legendCollapsed={legendCollapsed}
-          onToggleLegend={() => setLegendCollapsed((current) => !current)}
+          legendCollapsed={isTracon ? !scopeLegendOpen : legendCollapsed}
+          onToggleLegend={() =>
+            isTracon
+              ? setScopeLegendOpen((open) => !open)
+              : setLegendCollapsed((current) => !current)
+          }
           surfaceLegendClass={surfaceLegendClass}
           surfaceLegendLabel={surfaceLegendLabel}
           surfaceMode={surface.surfaceMode}
@@ -621,6 +663,7 @@ export function AppClient({
         />
 
         <LayersPanel
+          scope={isTracon ? options.traconDimension : undefined}
           layersCollapsed={layersCollapsed}
           onToggleLayers={toggleLayers}
           layers={options.layers}

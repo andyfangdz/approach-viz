@@ -61,6 +61,7 @@ fn generate_aircraft(count: usize) -> Vec<TrafficAircraft> {
             let lon = lerp_f64(-125.0, -67.0, rng.next_f64());
             let is_on_ground = rng.next_bool(0.05);
             TrafficAircraft {
+                squawk: None,
                 hex,
                 flight: if rng.next_bool(0.8) {
                     Some(format!("TST{:04}", i % 10000))

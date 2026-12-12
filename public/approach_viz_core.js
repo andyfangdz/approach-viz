@@ -29,7 +29,7 @@ export class WasmTrafficState {
      *    trailCounts: Uint32Array, hexes: string[], callsignLabels: (string|null)[],
      *    hash: number }`
      *
-     * `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround.
+     * `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround, bit 2 = valid non-1200 squawk.
      * @param {number} ref_lat
      * @param {number} ref_lon
      * @param {Float64Array} airport_data

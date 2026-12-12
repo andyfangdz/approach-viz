@@ -234,6 +234,7 @@ fn new_track(candidate: &TrafficAircraft, polled_at_ms: i64, cutoff_ms: i64) -> 
     TrackEntry {
         hex: candidate.hex.clone(),
         flight: candidate.flight.clone(),
+        squawk: candidate.squawk,
         lat: candidate.lat,
         lon: candidate.lon,
         is_on_ground: candidate.is_on_ground,
@@ -265,6 +266,8 @@ fn merge_track(
         track.lat = candidate.lat;
         track.lon = candidate.lon;
         track.is_on_ground = candidate.is_on_ground;
+        // A new report can clear a previously valid code or switch to 1200.
+        track.squawk = candidate.squawk;
         track.altitude_feet = candidate.altitude_feet.or(track.altitude_feet);
         track.ground_speed_kt = candidate.ground_speed_kt.or(track.ground_speed_kt);
         track.track_deg = candidate.track_deg.or(track.track_deg);
@@ -439,10 +442,12 @@ impl PersistedState {
 const UPSERT_TRACK_SQL: &str = "INSERT INTO traffic_tracks (
         hex, flight, is_on_ground, altitude_feet, ground_speed_kt, track_deg,
         last_observed_at_ms, last_lat, last_lon,
-        last_point_ts_ms, last_point_lat, last_point_lon, last_point_altitude_feet, last_point_is_on_ground
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_point_ts_ms, last_point_lat, last_point_lon, last_point_altitude_feet, last_point_is_on_ground,
+        squawk
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(hex) DO UPDATE SET
         flight = excluded.flight,
+        squawk = excluded.squawk,
         is_on_ground = excluded.is_on_ground,
         altitude_feet = excluded.altitude_feet,
         ground_speed_kt = excluded.ground_speed_kt,
@@ -535,6 +540,7 @@ fn persist_to_sqlite(
                     track.last_point_lon,
                     track.last_point_altitude_feet,
                     track.last_point_is_on_ground.map(i64::from),
+                    track.squawk.map(|code| code.packed()),
                 ])
                 .map_err(|error| error.to_string())?;
         }
@@ -948,7 +954,8 @@ fn open_traffic_db(path: &Path) -> Result<Connection, String> {
                 last_point_lat REAL,
                 last_point_lon REAL,
                 last_point_altitude_feet REAL,
-                last_point_is_on_ground INTEGER
+                last_point_is_on_ground INTEGER,
+                squawk INTEGER
             );
             CREATE TABLE IF NOT EXISTS traffic_meta (
                 key TEXT PRIMARY KEY,
@@ -964,6 +971,20 @@ fn open_traffic_db(path: &Path) -> Result<Connection, String> {
         )
         .map_err(|error| error.to_string())?;
 
+    // Existing databases retain their tracks and get NULL until the next report.
+    let has_squawk: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('traffic_tracks') WHERE name = 'squawk')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if !has_squawk {
+        connection
+            .execute("ALTER TABLE traffic_tracks ADD COLUMN squawk INTEGER", [])
+            .map_err(|error| error.to_string())?;
+    }
+
     Ok(connection)
 }
 
@@ -971,6 +992,7 @@ fn open_traffic_db(path: &Path) -> Result<Connection, String> {
 mod tests {
     use super::*;
     use crate::traffic::types::{QueryRequest, TrafficAircraft};
+    use approach_viz_core::traffic_query::Squawk;
 
     const NOW_MS: i64 = 1_700_000_000_000;
 
@@ -978,6 +1000,7 @@ mod tests {
         TrafficAircraft {
             hex: hex.to_string(),
             flight: Some(format!("TST{hex}")),
+            squawk: Squawk::from_packed(0x0123),
             lat,
             lon,
             is_on_ground: on_ground,
@@ -1020,6 +1043,38 @@ mod tests {
         assert_eq!(track.altitude_feet, Some(12_000.0));
         assert_eq!(track.last_observed_at_ms, NOW_MS);
         assert!(track.last_point_ts_ms.unwrap() > NOW_MS);
+    }
+
+    #[test]
+    fn only_current_reports_replace_or_clear_squawk() {
+        let mut candidate = test_aircraft("abc123", 40.0, -74.0, false);
+        let cutoff = NOW_MS - CACHE_RETENTION_MS;
+        let mut track = new_track(&candidate, NOW_MS, cutoff);
+        candidate.squawk = Squawk::from_packed(0x1200);
+        merge_track(&mut track, &candidate, NOW_MS - 1000, cutoff);
+        assert_eq!(track.squawk, Squawk::from_packed(0x0123));
+        merge_track(&mut track, &candidate, NOW_MS + 1000, cutoff);
+        assert_eq!(track.squawk, candidate.squawk);
+        candidate.squawk = None;
+        merge_track(&mut track, &candidate, NOW_MS + 2000, cutoff);
+        assert_eq!(track.squawk, None);
+    }
+
+    #[test]
+    fn legacy_track_table_gains_a_nullable_squawk_without_losing_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic.db");
+        open_traffic_db(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE traffic_tracks DROP COLUMN squawk;
+                 INSERT INTO traffic_tracks (hex, is_on_ground, last_observed_at_ms, last_lat, last_lon)
+                 VALUES ('abc123', 0, 1000, 40, -74);",
+            )
+            .unwrap();
+        let tracks = load_tracks(&open_traffic_db(&path).unwrap()).unwrap();
+        assert_eq!(tracks[0].hex, "abc123");
+        assert_eq!(tracks[0].squawk, None);
     }
 
     #[test]
@@ -1097,6 +1152,8 @@ mod tests {
             test_aircraft("aaa005", 39.8, -74.1, false),
             test_aircraft("aaa006", 40.2, -74.3, false),
         ];
+        aircraft[1].squawk = Squawk::from_packed(0x1200);
+        aircraft[2].squawk = None;
         aircraft[1].last_seen_seconds = Some(30.4);
         aircraft[4].last_seen_seconds = Some(95.0);
         aircraft[5].last_seen_seconds = None;
@@ -1361,6 +1418,8 @@ mod tests {
         let result = query_store(&reopened, test_query(NOW_MS)).await.unwrap();
         assert!(!result.warming);
         let hexes: Vec<&str> = result.aircraft.iter().map(|a| a.hex.as_str()).collect();
+        assert_eq!(result.aircraft[0].squawk, Squawk::from_packed(0x0123));
+        assert_eq!(serde_json::to_value(&result.aircraft[0]).unwrap()["squawk"], "0123");
         assert_eq!(hexes, vec!["a1b2c3"]);
     }
 }

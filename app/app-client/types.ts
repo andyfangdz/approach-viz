@@ -45,12 +45,44 @@ export interface ScopeMapVisibility {
 
 export type ShorelineStatus = 'loading' | 'ready' | 'unavailable';
 
+/** STARS BRITE groups, in percent. */
+export interface ScopeBrightness {
+  mapA: number;
+  mapB: number;
+  rings: number;
+  compass: number;
+  full: number;
+  limited: number;
+  primary: number;
+  history: number;
+  weather: number;
+  lists: number;
+  dcb: number;
+}
+
+export interface ScopeCharacterSize {
+  blocks: number;
+  lists: number;
+  position: number;
+  dcb: number;
+}
+
 /** STARS display-control-bar settings for the TRACON scope (not persisted). */
 export interface TraconScopeSettings {
   /** RANGE: NM from the display center to the nearer edge (2D). */
   rangeNm: number;
   /** RR: range ring spacing; 0 hides the rings. */
   ringSpacingNm: number;
+  /** Local east/south NM. Null follows the scope center in 2D. */
+  ringCenter: readonly [number, number] | null;
+  placingRings: boolean;
+  brightness: ScopeBrightness;
+  characterSize: ScopeCharacterSize;
+  /** Index in LEADER_DIRECTIONS and STARS length step (0–7). */
+  leaderDirection: number;
+  leaderLength: number;
+  /** QL ALL expands in-filter associated tracks without changing selections. */
+  quickLook: boolean;
   maps: ScopeMapVisibility;
   /** WX1-WX6 selections. */
   wxLevels: readonly boolean[];
@@ -235,6 +267,7 @@ export interface SceneCanvasProps {
   /** The TRACON facility scope; null while loading or outside the TRACON view. */
   traconScene: TraconSceneData | null;
   traconScopeSettings: TraconScopeSettings;
+  onPlaceRings: (center: readonly [number, number]) => void;
   onTraconScopeRangeChange: (rangeNm: number) => void;
   onShorelineStatusChange?: (status: ShorelineStatus) => void;
   retinaRendering: boolean;
@@ -251,7 +284,7 @@ export interface SceneCanvasProps {
 export interface InfoPanelProps {
   legendCollapsed: boolean;
   onToggleLegend: () => void;
-  surfaceLegendClass: 'terrain' | 'plate' | 'satellite' | 'map' | 'tracon';
+  surfaceLegendClass: 'terrain' | 'plate' | 'satellite' | 'map';
   surfaceLegendLabel: string;
   surfaceMode: SurfaceMode;
   layers: LayerState;

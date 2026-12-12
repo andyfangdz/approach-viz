@@ -10,6 +10,7 @@ use std::f64::consts::PI;
 
 use crate::coords::{FEET_PER_NM, alt_to_y, earth_curvature_drop_nm, lat_lon_to_local};
 use crate::generated::TrafficPayload;
+use crate::traffic_query::Squawk;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
 
@@ -65,6 +66,7 @@ pub struct TrafficTrack {
     pub ground_speed_kt: Option<f64>,
     pub track_deg: Option<f64>,
     pub flight: Option<String>,
+    pub squawk: Option<Squawk>,
     pub is_on_ground: bool,
     pub last_update_ms: i64,
     pub last_seen_ms: i64,
@@ -81,6 +83,7 @@ pub struct MergeAircraft {
     pub ground_speed_kt: Option<f64>,
     pub track_deg: Option<f64>,
     pub flight: Option<String>,
+    pub squawk: Option<Squawk>,
     pub is_on_ground: bool,
     pub last_seen_seconds: Option<f64>,
 }
@@ -114,6 +117,7 @@ pub trait AircraftSource {
     fn ground_speed_kt(&self, i: usize) -> Option<f64>;
     fn track_deg(&self, i: usize) -> Option<f64>;
     fn flight(&self, i: usize) -> Option<&str>;
+    fn squawk(&self, i: usize) -> Option<Squawk>;
 }
 
 #[cfg(test)]
@@ -154,6 +158,10 @@ impl AircraftSource for [MergeAircraft] {
     fn flight(&self, i: usize) -> Option<&str> {
         self[i].flight.as_deref()
     }
+    #[inline]
+    fn squawk(&self, i: usize) -> Option<Squawk> {
+        self[i].squawk
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +189,7 @@ pub(crate) struct FbAircraftView<'a> {
     ac_ground_speed_kt: Option<flatbuffers::Vector<'a, f32>>,
     ac_track_deg: Option<flatbuffers::Vector<'a, f32>>,
     ac_flags: Option<flatbuffers::Vector<'a, u16>>,
+    ac_squawk: Option<flatbuffers::Vector<'a, u16>>,
 }
 
 #[allow(dead_code)] // used only in wasm target
@@ -196,6 +205,7 @@ impl<'a> FbAircraftView<'a> {
             ac_ground_speed_kt: fb.ac_ground_speed_kt(),
             ac_track_deg: fb.ac_track_deg(),
             ac_flags: fb.ac_flags(),
+            ac_squawk: fb.ac_squawk(),
         }
     }
 }
@@ -256,6 +266,11 @@ impl AircraftSource for FbAircraftView<'_> {
         let s = self.ac_flight.as_ref().map(|v| v.get(i)).unwrap_or("");
         if s.is_empty() { None } else { Some(s) }
     }
+    #[inline]
+    fn squawk(&self, i: usize) -> Option<Squawk> {
+        let codes = self.ac_squawk.as_ref().filter(|v| i < v.len())?;
+        Squawk::from_packed(codes.get(i))
+    }
 }
 
 /// Render-ready track output.
@@ -264,6 +279,7 @@ pub struct RenderTrack {
     pub hex: String,
     pub is_currently_present: bool,
     pub callsign_label: Option<String>,
+    pub has_non_1200_squawk: bool,
     pub is_on_ground: bool,
     pub heading_deg: f64,
     /// Reported (barometric) altitude; `None` when the feed omitted it.
@@ -401,6 +417,7 @@ fn hash_render_tracks(render_tracks: &[RenderTrack]) -> u64 {
         hash = fnv_hash_str(hash, &track.hex);
         hash = fnv_hash_u32(hash, if track.is_currently_present { 1 } else { 0 });
         hash = fnv_hash_str(hash, track.callsign_label.as_deref().unwrap_or(""));
+        hash = fnv_hash_u32(hash, u32::from(track.has_non_1200_squawk));
         hash = fnv_hash_u32(hash, if track.is_on_ground { 1 } else { 0 });
         hash = fnv_hash_f32(hash, track.heading_deg as f32);
         hash = fnv_hash_f32(hash, track.altitude_feet.map_or(f32::NAN, |v| v as f32));
@@ -532,6 +549,7 @@ impl TrafficState {
                 track.ground_speed_kt = aircraft.ground_speed_kt(idx);
                 track.track_deg = aircraft.track_deg(idx);
                 track.flight = aircraft.flight(idx).map(|s| s.to_owned());
+                track.squawk = aircraft.squawk(idx);
                 track.is_on_ground = is_on_ground;
                 track.last_update_ms = now_ms;
                 track.last_seen_ms = now_ms;
@@ -545,6 +563,7 @@ impl TrafficState {
                     ground_speed_kt: aircraft.ground_speed_kt(idx),
                     track_deg: aircraft.track_deg(idx),
                     flight: aircraft.flight(idx).map(|s| s.to_owned()),
+                    squawk: aircraft.squawk(idx),
                     is_on_ground,
                     last_update_ms: now_ms,
                     last_seen_ms: now_ms,
@@ -679,6 +698,7 @@ impl TrafficState {
                 hex: track.hex.clone(),
                 is_currently_present: is_present,
                 callsign_label: normalize_callsign(&track.flight),
+                has_non_1200_squawk: track.squawk.is_some_and(Squawk::is_non_1200),
                 is_on_ground: track.is_on_ground,
                 heading_deg: normalize_heading(track.track_deg),
                 altitude_feet: track.altitude_feet.filter(|v| v.is_finite()),
@@ -822,6 +842,7 @@ mod tests {
             ground_speed_kt: Some(250.0),
             track_deg: Some(90.0),
             flight: Some("TEST123".to_string()),
+            squawk: None,
             is_on_ground: false,
             last_seen_seconds: None,
         }
@@ -836,6 +857,7 @@ mod tests {
             ground_speed_kt: Some(0.0),
             track_deg: None,
             flight: Some("GND456".to_string()),
+            squawk: None,
             is_on_ground: true,
             last_seen_seconds: None,
         }
@@ -1402,6 +1424,7 @@ mod tests {
                 ac_track_deg: Some(ac_track_vec),
                 ac_last_seen_seconds: Some(ac_last_seen_vec),
                 ac_flags: Some(ac_flags_vec),
+                ac_squawk: None, // Older AVTR v4 payload.
                 history_group_count: history_groups.len() as u32,
                 hg_hex: Some(hg_hex_vec),
                 hg_point_start: Some(hg_start_vec),
@@ -1415,6 +1438,26 @@ mod tests {
         );
         builder.finish(tp, Some("AVTR"));
         builder.finished_data().to_vec()
+    }
+
+    #[test]
+    fn squawk_changes_update_stationary_tracks_and_render_hash() {
+        let mut state = TrafficState::new();
+        let mut ac = make_aircraft("abc123", 40.0, -74.0, Some(5000.0));
+        let mut render = |code: Option<u16>| {
+            ac.squawk = code.and_then(Squawk::from_packed);
+            state.merge(std::slice::from_ref(&ac), 1_000_000, 5.0, false, &[]);
+            let (tracks, hash) =
+                state.build_render_tracks(40.0, -74.0, &default_airports(), 1.0, false, true);
+            (tracks[0].has_non_1200_squawk, hash)
+        };
+        let (tagged, tagged_hash) = render(Some(0x0123));
+        assert!(tagged);
+        let (vfr, vfr_hash) = render(Some(0x1200));
+        assert!(!vfr);
+        assert_ne!(tagged_hash, vfr_hash);
+        assert_eq!(render(Some(0x4567)), (true, tagged_hash));
+        assert_eq!(render(None), (false, vfr_hash));
     }
 
     #[test]
@@ -1448,6 +1491,7 @@ mod tests {
         assert_eq!(view.len(), 1);
         assert_eq!(view.hex(0), "a1b2c3");
         assert_eq!(view.flight(0), Some("UAL123"));
+        assert_eq!(view.squawk(0), None);
         assert!((view.lat(0) - 33.9425).abs() < 1e-4);
         assert!((view.lon(0) - (-118.4081)).abs() < 1e-4);
         assert_eq!(view.altitude_feet(0), None);

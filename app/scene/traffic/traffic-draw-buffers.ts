@@ -2,10 +2,11 @@
 // render SoA so the main thread only copies finished buffers into GPU
 // attributes. Kept free of `three` and the DOM for unit tests.
 
-import { formatDataBlock } from '../tracon/data-block';
+import { formatDataBlock, TARGET_IDENTITY } from '../tracon/data-block';
 
 export const TRAFFIC_FLAG_IS_CURRENTLY_PRESENT = 0x01;
 export const TRAFFIC_FLAG_IS_ON_GROUND = 0x02;
+export const TRAFFIC_FLAG_NON_1200 = 0x04;
 /** Scene units from an aircraft marker to the tip of its heading tick. */
 export const TRAFFIC_HEADING_TICK_NM = 0.2;
 
@@ -132,12 +133,12 @@ export function scopeRenderHash(trackHash: number, options: TrafficScopeOptions)
 export interface TrafficScopeBuffers {
   /** `x, y, z` per present airborne track. */
   targetPositions: Float32Array;
-  /** ICAO hex per target, the key for forcing a full data block. */
+  /** ICAO hex per target, the key for data block overrides. */
   targetHexes: string[];
   /** Reported altitude per target (NaN when unreported), for the altitude filter. */
   targetAltitudeFeet: Float32Array;
-  /** 1 when the target broadcasts a flight ID (treated as associated). */
-  targetAssociated: Uint8Array;
+  /** TARGET_IDENTITY per target, based on flight ID and squawk. */
+  targetIdentity: Uint8Array;
   /** Data block line 1 (identity) per target. */
   dataBlockIdents: string[];
   /** Data block line 2 (altitude/speed) per target. */
@@ -157,7 +158,7 @@ export interface TrafficScopeBuffers {
  * predicted track line from heading and ground speed, an altitude stalk down
  * to `floorY`, and the two full data block lines. Which data block each
  * target shows is chosen on the main thread from the altitude and
- * association columns, so selecting a target or moving the altitude filter
+ * identity columns, so selecting a target or moving the altitude filter
  * needs no worker round trip.
  */
 export function buildTrafficScopeBuffers(
@@ -175,7 +176,7 @@ export function buildTrafficScopeBuffers(
   const targetPositions: number[] = [];
   const targetHexes: string[] = [];
   const targetAltitudeFeet: number[] = [];
-  const targetAssociated: number[] = [];
+  const targetIdentity: number[] = [];
   const dataBlockIdents: string[] = [];
   const dataBlockFields: string[] = [];
   const historyDots: number[] = [];
@@ -198,7 +199,14 @@ export function buildTrafficScopeBuffers(
     targetPositions.push(x, y, z);
     targetHexes.push(soa.hexes[track] ?? '');
     targetAltitudeFeet.push(altitudeFeet[track]);
-    targetAssociated.push(soa.callsignLabels[track]?.trim() ? 1 : 0);
+    const tagged = (flags[track] & TRAFFIC_FLAG_NON_1200) !== 0;
+    targetIdentity.push(
+      !soa.callsignLabels[track]?.trim()
+        ? TARGET_IDENTITY.unknown
+        : tagged
+          ? TARGET_IDENTITY.tagged
+          : TARGET_IDENTITY.identified
+    );
     dataBlockIdents.push(ident);
     dataBlockFields.push(fields);
 
@@ -240,7 +248,7 @@ export function buildTrafficScopeBuffers(
     targetPositions: new Float32Array(targetPositions),
     targetHexes,
     targetAltitudeFeet: new Float32Array(targetAltitudeFeet),
-    targetAssociated: new Uint8Array(targetAssociated),
+    targetIdentity: new Uint8Array(targetIdentity),
     dataBlockIdents,
     dataBlockFields,
     historyDots: new Float32Array(historyDots),

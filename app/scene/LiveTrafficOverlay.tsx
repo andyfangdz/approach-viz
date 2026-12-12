@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import type { TrafficDebugState, TrafficTimingDebugState } from '@/app/app-client/types';
+import type {
+  TraconScopeSettings,
+  TrafficDebugState,
+  TrafficTimingDebugState
+} from '@/app/app-client/types';
 import { isPresentFiniteNumber } from '@/lib/parse-like';
 import {
   EMPTY_TRAFFIC_RENDER_BUFFERS,
@@ -73,16 +77,9 @@ interface LiveTrafficOverlayProps {
   showDepartedTrafficTrails?: boolean;
   historyMinutes: number;
   applyEarthCurvatureCompensation?: boolean;
-  /** `scope`: TRACON targets, history dots, and data blocks instead of 3D markers. */
-  presentation?: 'scene' | 'scope';
-  /** Scope presentation only: drop lines from airborne targets to the floor. */
+  /** When present, show scope symbology instead of scene markers. */
+  scopeSettings?: TraconScopeSettings;
   showAltitudeStalks?: boolean;
-  /** Scope presentation only: STARS HISTORY dots per target. */
-  scopeHistoryDotCount?: number;
-  /** Scope presentation only: predicted track line minutes; 0 hides them. */
-  scopePredictedTrackMinutes?: number;
-  /** Scope altitude filter upper limit (feet). */
-  scopeAltitudeFilterHighFeet?: number;
   radiusNm?: number;
   limit?: number;
   onDebugChange?: (debug: TrafficDebugState) => void;
@@ -106,16 +103,16 @@ export function LiveTrafficOverlay({
   showDepartedTrafficTrails = true,
   historyMinutes,
   applyEarthCurvatureCompensation = false,
-  presentation = 'scene',
+  scopeSettings,
   showAltitudeStalks = false,
-  scopeHistoryDotCount = DEFAULT_SCOPE_HISTORY_DOTS,
-  scopePredictedTrackMinutes = 0,
-  scopeAltitudeFilterHighFeet = Number.POSITIVE_INFINITY,
   radiusNm = DEFAULT_RADIUS_NM,
   limit = DEFAULT_LIMIT,
   onDebugChange
 }: LiveTrafficOverlayProps) {
   const normalizedHistoryMinutes = normalizeHistoryMinutes(historyMinutes);
+  const isScope = scopeSettings !== undefined;
+  const scopeHistoryDotCount = scopeSettings?.historyDotCount ?? DEFAULT_SCOPE_HISTORY_DOTS;
+  const scopePredictedTrackMinutes = scopeSettings?.ptlAll ? scopeSettings.ptlMinutes : 0;
   const scopeOptions = useMemo<TrafficScopeOptions>(
     () => ({
       historyDotCount: scopeHistoryDotCount,
@@ -664,7 +661,7 @@ export function LiveTrafficOverlay({
   }, [renderBuffers]);
 
   const callsignLabels = useMemo<SceneLabel[]>(() => {
-    if (!showCallsignLabels || presentation !== 'scene') return [];
+    if (!showCallsignLabels || isScope) return [];
     const { activeTrackIndices, markerPositions, flags } = renderBuffers;
     const labels: SceneLabel[] = [];
     for (const trackIndex of activeTrackIndices) {
@@ -684,7 +681,7 @@ export function LiveTrafficOverlay({
       });
     }
     return labels;
-  }, [renderBuffers, showCallsignLabels, hideGroundCallsignLabels, presentation]);
+  }, [renderBuffers, showCallsignLabels, hideGroundCallsignLabels, isScope]);
 
   useEffect(
     () => () => {
@@ -713,7 +710,9 @@ export function LiveTrafficOverlay({
       historyBackfillPending,
       historyBackfillError,
       trackCount,
-      renderedTrackCount: renderBuffers.renderedTrackCount,
+      renderedTrackCount: isScope
+        ? renderBuffers.targetHexes.length
+        : renderBuffers.renderedTrackCount,
       historyPointCount,
       radiusNm,
       limit,
@@ -727,6 +726,8 @@ export function LiveTrafficOverlay({
       historyBackfillPending,
       historyBackfillError,
       trackCount,
+      isScope,
+      renderBuffers.targetHexes.length,
       renderBuffers.renderedTrackCount,
       historyPointCount,
       trafficMode,
@@ -785,14 +786,13 @@ export function LiveTrafficOverlay({
     patchTimings({ markerUploadMs: roundMs(performance.now() - uploadStartedAt) });
   }, [renderBuffers, limit, patchTimings, invalidate]);
 
-  const isScope = presentation === 'scope';
   return (
     <group>
       {isScope && (
         <TraconTargets
           renderBuffers={renderBuffers}
           showAltitudeStalks={showAltitudeStalks}
-          altitudeFilterHighFeet={scopeAltitudeFilterHighFeet}
+          settings={scopeSettings}
         />
       )}
       {!isScope && trailLinesGeometry && (

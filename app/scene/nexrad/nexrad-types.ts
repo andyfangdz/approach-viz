@@ -81,7 +81,7 @@ export interface NexradVolumeOverlayProps {
    * TRACON 2D scope: draw the composite grid as STARS weather levels on the
    * floor plane in place of the ground mosaic; `levels[i]` is WX(i+1).
    */
-  scopeWeather?: { levels: readonly boolean[]; floorY: number } | null;
+  scopeWeather?: { levels: readonly boolean[]; floorY: number; brightness: number } | null;
   onDebugChange?: (debug: NexradDebugState) => void;
 }
 

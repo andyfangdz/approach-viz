@@ -468,7 +468,7 @@ impl WasmTrafficState {
     ///    trailCounts: Uint32Array, hexes: string[], callsignLabels: (string|null)[],
     ///    hash: number }`
     ///
-    /// `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround.
+    /// `flags` bit layout: bit 0 = isCurrentlyPresent, bit 1 = isOnGround, bit 2 = valid non-1200 squawk.
     pub fn build_render_tracks(
         &self,
         ref_lat: f64,
@@ -525,7 +525,8 @@ impl WasmTrafficState {
             ground_speed_kt.push(rt.ground_speed_kt.map_or(f32::NAN, |v| v as f32));
             flags.push(
                 (if rt.is_currently_present { 1u8 } else { 0 })
-                    | (if rt.is_on_ground { 2u8 } else { 0 }),
+                    | (if rt.is_on_ground { 2u8 } else { 0 })
+                    | (if rt.has_non_1200_squawk { 4u8 } else { 0 }),
             );
             trail_offsets.push(point_offset);
             trail_counts.push(rt.trail_points.len() as u32);

@@ -104,46 +104,47 @@ export function symbolBox(x: number, y: number, sizePx: number): ScreenBox {
  * the left. Leader endpoints are CSS px from the target (x right, y up).
  */
 export const LEADER_DIRECTIONS = [
-  { keypad: 9, fromPx: [7, 7], toPx: [19, 19] },
-  { keypad: 3, fromPx: [7, -7], toPx: [19, -19] },
-  { keypad: 6, fromPx: [8, 0], toPx: [24, 0] },
-  { keypad: 7, fromPx: [-7, 7], toPx: [-19, 19] },
-  { keypad: 1, fromPx: [-7, -7], toPx: [-19, -19] },
-  { keypad: 4, fromPx: [-8, 0], toPx: [-24, 0] }
+  { keypad: 9, name: 'NE', bearing: 45 },
+  { keypad: 3, name: 'SE', bearing: 135 },
+  { keypad: 6, name: 'E', bearing: 90 },
+  { keypad: 7, name: 'NW', bearing: 315 },
+  { keypad: 1, name: 'SW', bearing: 225 },
+  { keypad: 4, name: 'W', bearing: 270 },
+  { keypad: 8, name: 'N', bearing: 0 },
+  { keypad: 2, name: 'S', bearing: 180 }
 ] as const;
 
-/** Data block text: 12 px monospace. */
-export const DATA_BLOCK_CHAR_WIDTH_PX = 7.3;
-export const DATA_BLOCK_LINE_HEIGHT_PX = 13;
-/** Gap between the leader's end and the text. */
-export const DATA_BLOCK_TEXT_GAP_PX = 3;
-/** Line centers relative to the leader's end, for one- and two-line blocks. */
-export const DATA_BLOCK_LINE_OFFSETS_PX = { single: [0], double: [6, -7] } as const;
-const TARGET_SYMBOL_PX = 11;
+export const TARGET_SYMBOL_PX = 13;
 
-/** Where a data block's text starts: CSS px from the target (y up), and which side it extends to. */
-export interface DataBlockTextAnchor {
-  x: number;
-  y: number;
-  side: 1 | -1;
+/** Share the same metrics between instanced marks, label placement and collision tests. */
+export function dataBlockLayout(preferred = 0, length = 2, size = 1) {
+  const fontSize = 12 + size;
+  const lineHeight = fontSize + 1;
+  const leaders = LEADER_DIRECTIONS.map(({ bearing }) => {
+    const radians = (bearing * Math.PI) / 180;
+    const point = (r: number) =>
+      [Math.round(Math.sin(radians) * r), Math.round(Math.cos(radians) * r)] as const;
+    const fromPx = point(7);
+    const toPx = point(7 + 8 * length);
+    const side = toPx[0] < 0 ? -1 : 1;
+    return { fromPx, toPx, x: toPx[0] + side * 3, y: toPx[1], side };
+  });
+  return { leaders, preferred, fontSize, lineHeight, charWidth: fontSize * 0.61 };
 }
 
-export function dataBlockTextAnchor(direction: number): DataBlockTextAnchor {
-  const { toPx } = LEADER_DIRECTIONS[direction];
-  const side = toPx[0] >= 0 ? 1 : -1;
-  return { x: toPx[0] + side * DATA_BLOCK_TEXT_GAP_PX, y: toPx[1], side };
-}
+type DataBlockLayout = ReturnType<typeof dataBlockLayout>;
 
 function dataBlockBox(
   x: number,
   y: number,
   direction: number,
   chars: number,
-  lines: number
+  lines: number,
+  layout: DataBlockLayout
 ): ScreenBox {
-  const anchor = dataBlockTextAnchor(direction);
-  const width = chars * DATA_BLOCK_CHAR_WIDTH_PX;
-  const half = (lines * DATA_BLOCK_LINE_HEIGHT_PX) / 2;
+  const anchor = layout.leaders[direction];
+  const width = chars * layout.charWidth;
+  const half = (lines * layout.lineHeight) / 2;
   const left = anchor.side > 0 ? x + anchor.x : x + anchor.x - width;
   // Screen y grows down; anchor y grows up.
   return [left, y - anchor.y - half, left + width, y - anchor.y + half];
@@ -169,9 +170,13 @@ export interface DataBlockToPlace {
  */
 export function placeDataBlocks(
   blocks: readonly DataBlockToPlace[],
-  otherTargets: readonly (readonly [number, number])[] = []
+  otherTargets: readonly (readonly [number, number])[] = [],
+  layout = dataBlockLayout(),
+  bounds?: ScreenBox,
+  reserved: readonly ScreenBox[] = []
 ): number[] {
   const grid = new BoxGrid();
+  for (const box of reserved) grid.insert(box);
   const targets = blocks.map((block) =>
     block.screen ? symbolBox(block.screen[0], block.screen[1], TARGET_SYMBOL_PX) : null
   );
@@ -179,19 +184,23 @@ export function placeDataBlocks(
   for (const [x, y] of otherTargets) grid.insert(symbolBox(x, y, TARGET_SYMBOL_PX));
   return blocks.map((block, index) => {
     const own = targets[index];
-    if (!block.screen || !own) return block.previous ?? 0;
+    if (!block.screen || !own) return block.previous ?? layout.preferred;
     const [x, y] = block.screen;
     const order = LEADER_DIRECTIONS.map((_, index) => index);
+    order.splice(layout.preferred, 1);
+    order.unshift(layout.preferred);
     if (block.previous !== null) {
       order.splice(order.indexOf(block.previous), 1);
       order.unshift(block.previous);
     }
     let best = order[0];
-    let bestBox = dataBlockBox(x, y, best, block.chars, block.lines);
+    let bestBox = dataBlockBox(x, y, best, block.chars, block.lines, layout);
     let bestCost = Number.POSITIVE_INFINITY;
     for (const direction of order) {
-      const box = dataBlockBox(x, y, direction, block.chars, block.lines);
-      const boxCost = grid.overlapArea(box, own);
+      const box = dataBlockBox(x, y, direction, block.chars, block.lines, layout);
+      // A block cut off at the scope edge is worse than a small overlap.
+      const clipped = bounds ? overlapArea(box, box) - overlapArea(box, bounds) : 0;
+      const boxCost = grid.overlapArea(box, own) + 4 * clipped;
       if (boxCost < bestCost) {
         best = direction;
         bestBox = box;

@@ -31,12 +31,39 @@ const BINCRAFT_MIN_STRIDE_BYTES: usize = 112;
 const BINCRAFT_MAX_STRIDE_BYTES: usize = 256;
 const BINCRAFT_S32_SEEN_VERSION: u32 = 20240218;
 
+/// Four Mode A octal digits in binCraft order, one digit per nibble (e.g. 0x0123).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Squawk(u16);
+
+impl Squawk {
+    pub fn from_packed(value: u16) -> Option<Self> {
+        // Each digit must be 0–7. This also rejects the AVTR missing value.
+        (value & 0x8888 == 0).then_some(Self(value))
+    }
+
+    pub fn packed(self) -> u16 {
+        self.0
+    }
+
+    pub fn is_non_1200(self) -> bool {
+        self.0 != 0x1200
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for Squawk {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{:04x}", self.0))
+    }
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct TrafficAircraft {
     pub hex: String,
     pub flight: Option<String>,
+    pub squawk: Option<Squawk>,
     pub lat: f64,
     pub lon: f64,
     pub is_on_ground: bool,
@@ -461,6 +488,11 @@ pub fn decode_bincraft_records(decoded: &[u8]) -> Result<Vec<TrafficAircraft>, S
         } else {
             None
         };
+        let squawk = if u8[76] & 4 != 0 {
+            read_u16_le(u8, 32).and_then(Squawk::from_packed)
+        } else {
+            None
+        };
         let airground = u8[68] & 15;
         let is_on_ground = airground == 1;
 
@@ -482,6 +514,7 @@ pub fn decode_bincraft_records(decoded: &[u8]) -> Result<Vec<TrafficAircraft>, S
         let aircraft = TrafficAircraft {
             hex: hex.clone(),
             flight,
+            squawk,
             lat,
             lon,
             is_on_ground,
@@ -608,6 +641,7 @@ pub fn encode_traffic_fb(payload: &TrafficBinaryPayload) -> Vec<u8> {
     let mut ac_speeds: Vec<f32> = Vec::with_capacity(ac_count);
     let mut ac_tracks: Vec<f32> = Vec::with_capacity(ac_count);
     let mut ac_last_seen: Vec<f32> = Vec::with_capacity(ac_count);
+    let mut ac_squawk = Vec::with_capacity(ac_count);
     let mut ac_flags: Vec<u16> = Vec::with_capacity(ac_count);
 
     // String vectors need special handling — create WIPOffsets first
@@ -633,6 +667,7 @@ pub fn encode_traffic_fb(payload: &TrafficBinaryPayload) -> Vec<u8> {
                 .map(|v| v as f32)
                 .unwrap_or(f32::NAN),
         );
+        ac_squawk.push(aircraft.squawk.map_or(u16::MAX, Squawk::packed));
         ac_flags.push(if aircraft.is_on_ground { 1 } else { 0 });
     }
 
@@ -644,6 +679,7 @@ pub fn encode_traffic_fb(payload: &TrafficBinaryPayload) -> Vec<u8> {
     let ac_speed_vec = builder.create_vector(&ac_speeds);
     let ac_track_vec = builder.create_vector(&ac_tracks);
     let ac_last_seen_vec = builder.create_vector(&ac_last_seen);
+    let ac_squawk_vec = builder.create_vector(&ac_squawk);
     let ac_flags_vec = builder.create_vector(&ac_flags);
 
     // --- History groups SoA ---
@@ -709,6 +745,7 @@ pub fn encode_traffic_fb(payload: &TrafficBinaryPayload) -> Vec<u8> {
             ac_track_deg: Some(ac_track_vec),
             ac_last_seen_seconds: Some(ac_last_seen_vec),
             ac_flags: Some(ac_flags_vec),
+            ac_squawk: Some(ac_squawk_vec),
             history_group_count: hg_count as u32,
             hg_hex: Some(hg_hex_vec),
             hg_point_start: Some(hg_point_start_vec),
@@ -739,6 +776,7 @@ mod tests {
         ground_speed_kt: f64,
         track_deg: f64,
         callsign: &'static str,
+        squawk: Option<u16>,
         on_ground: bool,
         seen_seconds: f64,
     }
@@ -763,6 +801,10 @@ mod tests {
             // position, geometric altitude, callsign, and ground speed valid
             rec[73] = 64 | 32 | 8 | 128;
             rec[74] = 8; // track valid
+            if let Some(code) = r.squawk {
+                rec[32..34].copy_from_slice(&code.to_le_bytes());
+                rec[76] |= 4;
+            }
             rec[78..78 + r.callsign.len()].copy_from_slice(r.callsign.as_bytes());
         }
         out
@@ -777,12 +819,19 @@ mod tests {
             ground_speed_kt: 250.0,
             track_deg: 90.0,
             callsign: "AAL123",
+            squawk: None,
             on_ground: false,
             seen_seconds,
         };
         vec![
-            base(0xa00001, 40.70, -74.10, 0.5),
-            base(0xa00002, 40.90, -73.80, 12.0),
+            Record {
+                squawk: Some(0x0123),
+                ..base(0xa00001, 40.70, -74.10, 0.5)
+            },
+            Record {
+                squawk: Some(0x1200),
+                ..base(0xa00002, 40.90, -73.80, 12.0)
+            },
             Record {
                 on_ground: true,
                 altitude_feet: 0,
@@ -813,6 +862,26 @@ mod tests {
         assert_eq!(first.last_seen_seconds, Some(0.5));
         assert!(aircraft.iter().any(|a| a.hex == "~a00006"));
         assert!(aircraft.iter().any(|a| a.hex == "a00003" && a.is_on_ground));
+    }
+
+    #[test]
+    fn squawk_requires_validity_and_four_octal_digits() {
+        let mut snapshot = bincraft(&sample_records()[..1]);
+        let decode = |data: &[u8]| decode_bincraft_records(data).unwrap()[0].squawk;
+        assert_eq!(decode(&snapshot).unwrap().packed(), 0x0123);
+        snapshot[STRIDE + 76] &= !4;
+        assert_eq!(decode(&snapshot), None);
+        snapshot[STRIDE + 76] |= 4;
+        for (raw, expected_tag) in [
+            (0x0000_u16, Some(true)),
+            (0x1200, Some(false)),
+            (0x7700, Some(true)),
+            (0x1280, None),
+            (0xffff, None),
+        ] {
+            snapshot[STRIDE + 32..STRIDE + 34].copy_from_slice(&raw.to_le_bytes());
+            assert_eq!(decode(&snapshot).map(Squawk::is_non_1200), expected_tag);
+        }
     }
 
     #[test]

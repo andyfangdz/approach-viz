@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import {
+  initSync,
+  WasmTrafficState
+} from '../../../packages/approach-viz-core-wasm/approach_viz_core.js';
 import type { AirspaceFeature, TraconVideoMapData } from '@/lib/types';
 import { arcPoints, parseScopeMapRecords } from '@/lib/cifp/scope-map-records';
 import { parseMvaChart } from '@/lib/mva/parser';
@@ -8,9 +13,12 @@ import {
   dataBlockKind,
   formatAltitudeFilter,
   formatDataBlock,
-  shortDataBlockLine
+  shortDataBlockLine,
+  TARGET_IDENTITY,
+  toggleDataBlock
 } from './data-block';
 import {
+  dataBlockLayout,
   declutterBoxes,
   LEADER_DIRECTIONS,
   placeDataBlocks,
@@ -30,13 +38,15 @@ import {
   SCOPE_MAX_HISTORY_DOTS,
   scopeRenderHash,
   TRAFFIC_FLAG_IS_CURRENTLY_PRESENT,
-  TRAFFIC_FLAG_IS_ON_GROUND
+  TRAFFIC_FLAG_IS_ON_GROUND,
+  TRAFFIC_FLAG_NON_1200
 } from '../traffic/traffic-draw-buffers';
 import { COMPOSITE_EMPTY_DBZ_TENTHS } from '../nexrad/nexrad-composite';
 import {
   availableWxLevels,
   clampRange,
   RING_SPACING_STEPS_NM,
+  stepBrightness,
   stepAltitudeFilter,
   stepPtl,
   stepThrough
@@ -413,7 +423,15 @@ test('buildTrafficScopeBuffers builds airborne data blocks, history dots, PTLs, 
   assert.deepEqual(scope.dataBlockFields, ['045 18']);
   assert.deepEqual(scope.targetHexes, ['aaa111']);
   assert.deepEqual([...scope.targetAltitudeFeet], [4500]);
-  assert.deepEqual([...scope.targetAssociated], [1]);
+  assert.deepEqual([...scope.targetIdentity], [TARGET_IDENTITY.identified]);
+
+  soa.flags[0] |= TRAFFIC_FLAG_NON_1200;
+  const options = { historyDotCount: 0, predictedTrackMinutes: 0 };
+  const tagged = buildTrafficScopeBuffers(soa, 0, options);
+  assert.deepEqual([...tagged.targetIdentity], [TARGET_IDENTITY.tagged]);
+  soa.callsignLabels[0] = null;
+  const anonymous = buildTrafficScopeBuffers(soa, 0, options);
+  assert.deepEqual([...anonymous.targetIdentity], [TARGET_IDENTITY.unknown]);
 
   // History dots at >= 0.3 NM spacing, newest first with age 0, capped.
   const dots = scope.historyDots;
@@ -441,15 +459,18 @@ test('buildTrafficScopeBuffers builds airborne data blocks, history dots, PTLs, 
 
 test('dataBlockKind follows STARS partial, limited, and full data blocks and the altitude filter', () => {
   const filter = { lowFeet: null, highFeet: 18_000 };
-  assert.equal(dataBlockKind(true, 4500, false, filter), 'partial');
-  assert.equal(dataBlockKind(false, 4500, false, filter), 'limited');
-  assert.equal(dataBlockKind(true, 18_000, false, filter), 'partial');
-  assert.equal(dataBlockKind(true, 35_000, false, filter), 'none');
-  assert.equal(dataBlockKind(false, 1200, false, { lowFeet: 2000, highFeet: 18_000 }), 'none');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 4500, undefined, filter), 'partial');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.unknown, 4500, undefined, filter), 'limited');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 18_000, undefined, filter), 'partial');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 35_000, undefined, filter), 'none');
+  assert.equal(
+    dataBlockKind(TARGET_IDENTITY.unknown, 1200, undefined, { lowFeet: 2000, highFeet: 18_000 }),
+    'none'
+  );
   // A selected target always shows its full data block.
-  assert.equal(dataBlockKind(true, 35_000, true, filter), 'full');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 35_000, 'full', filter), 'full');
   // No reported altitude: nothing to filter on, so the block stays.
-  assert.equal(dataBlockKind(false, Number.NaN, false, filter), 'limited');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.unknown, Number.NaN, undefined, filter), 'limited');
 
   assert.equal(shortDataBlockLine('045 21', 'partial'), '045 21');
   assert.equal(shortDataBlockLine('045 21', 'limited'), '045');
@@ -517,4 +538,92 @@ test('placeDataBlocks keeps text off targets that have no data block', () => {
   const [direction] = placeDataBlocks([block], [[130, 81]]);
   assert.notEqual(LEADER_DIRECTIONS[direction].keypad, 9);
   assert.deepEqual(placeDataBlocks([block]), [0]);
+});
+
+test('the AVTR fixture shows a callsign for 0123 and compact blocks for 1200 and missing codes', () => {
+  initSync({ module: readFileSync('packages/approach-viz-core-wasm/approach_viz_core_bg.wasm') });
+  const state = new WasmTrafficState();
+  try {
+    const payload = readFileSync('fixtures/server-wasm/sample-traffic.avtr');
+    state.merge(payload, 1_700_000_000_000, 5, false, new Uint8Array());
+    const tracks = state.build_render_tracks(40.7, -74.1, new Float64Array(), 1, false, false);
+    const scope = buildTrafficScopeBuffers(tracks, 0, {
+      historyDotCount: 0,
+      predictedTrackMinutes: 0
+    });
+    const blocks = scope.targetHexes.map((hex, i) => {
+      const kind = dataBlockKind(scope.targetIdentity[i], scope.targetAltitudeFeet[i], undefined, {
+        lowFeet: null,
+        highFeet: 18_000
+      });
+      return [hex, kind === 'full' ? scope.dataBlockIdents[i] : kind];
+    });
+    assert.deepEqual(Object.fromEntries(blocks), {
+      a00001: 'AAL123',
+      a00002: 'partial',
+      '~a00006': 'partial'
+    });
+  } finally {
+    state.free();
+  }
+});
+
+test('tagged flights show callsigns by default and still obey ALT FIL and taps', () => {
+  const { tagged } = TARGET_IDENTITY;
+  const filter = { lowFeet: null, highFeet: 18000 };
+  const automatic = dataBlockKind(tagged, 4500, undefined, filter);
+  assert.equal(automatic, 'full');
+  const compact = toggleDataBlock(automatic, undefined);
+  assert.equal(dataBlockKind(tagged, 4500, compact, filter), 'partial');
+  assert.equal(toggleDataBlock(automatic, compact), undefined);
+  assert.equal(dataBlockKind(tagged, 4500, compact, filter, true), 'full');
+  assert.equal(dataBlockKind(tagged, 20000, undefined, filter), 'none');
+  assert.equal(dataBlockKind(tagged, 20000, toggleDataBlock('none', compact), filter), 'full');
+  assert.equal(dataBlockKind(tagged, Number.NaN, undefined, filter), 'full');
+});
+
+test('Quick Look expands associated traffic within the filter, selections override the filter', () => {
+  const filter = { lowFeet: 1000, highFeet: 18000 };
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 1400, undefined, filter, true), 'full');
+  assert.equal(
+    dataBlockKind(TARGET_IDENTITY.identified, Number.NaN, undefined, filter, true),
+    'full'
+  );
+  assert.equal(dataBlockKind(TARGET_IDENTITY.unknown, 1400, undefined, filter, true), 'limited');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 900, undefined, filter, true), 'none');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 20000, undefined, filter, true), 'none');
+  assert.equal(dataBlockKind(TARGET_IDENTITY.identified, 20000, 'full', filter, true), 'full');
+});
+
+test('BRITE steps in five percent increments and respects the group minimum', () => {
+  assert.equal(stepBrightness(25, -1, 25), 25);
+  assert.equal(stepBrightness(5, -1, 0), 0);
+  assert.equal(stepBrightness(35, 1, 0), 40);
+  assert.equal(stepBrightness(100, 1, 0), 100);
+});
+
+test('leader settings change the same endpoints and metrics used for decluttering', () => {
+  const block = { screen: [100, 100] as const, chars: 6, lines: 1 as const, previous: null };
+  for (const [preferred, dir] of LEADER_DIRECTIONS.entries()) {
+    const layout = dataBlockLayout(preferred, 7, 5);
+    const leader = layout.leaders[preferred];
+    assert.equal(placeDataBlocks([block], [], layout)[0], preferred);
+    assert.ok(Math.abs(Math.hypot(...leader.toPx) - 63) < 1);
+    assert.equal(leader.side, dir.bearing > 180 ? -1 : 1);
+    assert.equal(layout.fontSize, 17);
+    const zero = dataBlockLayout(preferred, 0).leaders[preferred];
+    assert.deepEqual(zero.fromPx, zero.toPx);
+  }
+  const east = LEADER_DIRECTIONS.findIndex((d) => d.name === 'E');
+  // At the small size this fits to the east. The larger text hits the other target.
+  assert.equal(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 0))[0], east);
+  assert.notEqual(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 5))[0], east);
+  assert.notEqual(
+    placeDataBlocks([block], [], dataBlockLayout(east), undefined, [[124, 90, 200, 110]])[0],
+    east
+  );
+  // A previously clear leader near the right edge should point back into the scope.
+  const layout = dataBlockLayout(east);
+  const [placed] = placeDataBlocks([{ ...block, previous: east }], [], layout, [0, 0, 110, 200]);
+  assert.equal(layout.leaders[placed].side, -1);
 });
