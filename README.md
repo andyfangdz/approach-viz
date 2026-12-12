@@ -116,6 +116,12 @@ This tool helps with instrument-procedure study and briefing practice by turning
 
 Training note: this app is for education and familiarization, not for real-world navigation, dispatch, or operational decision-making.
 
+### TRACON radar scope (web)
+
+Choose **TRACON** or open `/?view=tracon-2d&tracon=N90` for New York. Use the bottom selector to switch facilities. Tap a blue target for its callsign, or turn on **QL ALL** to expand flight IDs within the altitude filter. **BRITE** and **CHAR SIZE** adjust the display. In 2D, choose **PLACE RR** and tap the map to center range rings on a location. **RR CNTR** resets them.
+
+The [scope guide](docs/rendering-tracon-scope.md) covers the FAA and simulator references, maps, display controls and limitations of ADS-B.
+
 ### Surface Modes
 
 | Mode                  | Description                                                                        |

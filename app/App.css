@@ -313,145 +313,6 @@ textarea,
   pointer-events: none;
 }
 
-/* STARS display control bar (TRACON view): one row of square buttons. */
-.stars-dcb {
-  position: absolute;
-  top: var(--stars-dcb-top, 0px);
-  left: 0;
-  right: 0;
-  height: 54px;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 2px;
-  background: #000c00;
-  border-bottom: 1px solid #1c2a1c;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  z-index: 12;
-  font-family: 'JetBrains Mono', monospace;
-}
-
-.stars-dcb::-webkit-scrollbar {
-  display: none;
-}
-
-.stars-dcb-gap {
-  flex: 0 0 6px;
-}
-
-.stars-dcb-button,
-.stars-dcb-step {
-  flex: 0 0 auto;
-  min-width: 56px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 0 4px;
-  border: none;
-  border-top: 1px solid #2f5a2f;
-  border-bottom: 1px solid #001400;
-  background: #002c00;
-  color: #ffffff;
-  font-family: inherit;
-  font-size: 10.5px;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.stars-dcb-button.active {
-  background: #006400;
-}
-
-.stars-dcb-button.weather {
-  background: #2c5149;
-}
-
-.stars-dcb-button.weather.active {
-  background: #3e7a6c;
-}
-
-.stars-dcb .stars-dcb-button:disabled {
-  background: #2a2a2a;
-  color: #8a8a8a;
-  cursor: not-allowed;
-}
-
-.stars-dcb-spinner {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 1px;
-}
-
-.stars-dcb-spinner.armed .stars-dcb-step {
-  min-width: 34px;
-  background: #004e00;
-  color: #ffff00;
-}
-
-.stars-dcb-spinner.armed .stars-dcb-step.done {
-  min-width: 56px;
-  color: #ffffff;
-}
-
-/* STARS system status area, at the left under the DCB and the disclaimer. */
-.stars-ssa {
-  position: absolute;
-  top: calc(var(--controls-overlay-offset, 0px) + 58px);
-  left: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  line-height: 1.15;
-  color: #00ff00;
-  text-shadow: 0 0 2px #000000;
-  pointer-events: none;
-  z-index: 9;
-  white-space: pre;
-}
-
-.stars-ssa-triangle {
-  width: 0;
-  height: 0;
-  border-left: 6px solid transparent;
-  border-right: 6px solid transparent;
-  border-top: 10px solid #ff0000;
-}
-
-.stars-ssa-alert {
-  color: #ff0000;
-}
-
-/* STARS compass rose along the display edges (2D scope). */
-.stars-compass-rose {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 5;
-  stroke: #8c8c8c;
-  stroke-width: 1;
-  fill: #8c8c8c;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  text-anchor: middle;
-  dominant-baseline: central;
-}
-
-.stars-compass-rose text {
-  stroke: none;
-}
-
 .faa-disclaimer {
   position: absolute;
   top: calc(16px + var(--controls-overlay-offset, 0px));
@@ -878,12 +739,6 @@ textarea,
 
 .legend-color.map {
   background-color: #e8a838;
-}
-
-.legend-color.tracon {
-  background: #020405;
-  border: 1px solid #4dff7c;
-  box-shadow: 0 0 6px rgba(77, 255, 124, 0.45);
 }
 
 .legend-color.traffic {
@@ -1338,5 +1193,387 @@ a:focus-visible,
   .mrms-cross-section-panel {
     bottom: 8px;
     width: calc(100vw - 20px);
+  }
+}
+
+.scene-viewport {
+  position: absolute;
+  inset: 0;
+}
+
+/* Scope only. Keep the camera, compass and pointer coordinates in the same
+   rectangle between the DCB and the application's bottom controls. */
+.app.scope-app {
+  --console-height: calc(48px + env(safe-area-inset-bottom, 0px));
+  --console-button: 38px;
+  position: relative;
+  display: block;
+  height: 100dvh;
+  min-height: 0;
+  background: #000;
+  --bg-secondary: #101416;
+  --bg-tertiary: #1a2122;
+  --text-secondary: #a9b6b9;
+  --border: #303b3c;
+}
+
+.scope-app .main-content {
+  height: 100%;
+  min-height: 0;
+}
+
+.scope-viewport {
+  position: absolute;
+  inset: var(--stars-dcb-height) 0 var(--console-height);
+  overflow: hidden;
+}
+
+.scope-viewport canvas {
+  cursor: crosshair;
+}
+
+.scope-viewport.placing canvas {
+  cursor: cell;
+}
+
+.scope-app .loading {
+  color: #00de00;
+  z-index: 1;
+}
+
+.scope-app .help-panel {
+  display: block;
+  bottom: calc(var(--console-height) + 12px);
+}
+
+.scope-console {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--console-height);
+  padding: 0 calc(var(--console-button) * 5 + 16px) env(safe-area-inset-bottom, 0px) 16px;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  border: none;
+  border-top: 1px solid #253031;
+  z-index: 6;
+}
+
+.scope-console .logo-text {
+  font-size: 15px;
+}
+
+.scope-exit {
+  font: 12px monospace;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #cbd5d6;
+  padding: 8px 0;
+  white-space: nowrap;
+}
+
+.scope-exit:hover {
+  color: var(--accent);
+}
+
+.scope-facility {
+  width: min(27vw, 310px);
+}
+
+.scope-console .facility__control {
+  background: #191f20;
+  border-radius: 3px;
+  min-height: 32px;
+}
+
+.scope-console .facility__dropdown-indicator {
+  padding: 4px 8px;
+  color: var(--text-secondary);
+}
+
+.scope-console .facility__indicator-separator {
+  background: var(--border);
+}
+
+.scope-warning {
+  margin: auto;
+  color: var(--text-secondary);
+  text-align: center;
+  font: 11px/1.25 monospace;
+}
+
+.scope-app
+  :is(.info-panel-fab, .recenter-fab, .layers-panel-fab, .options-panel-fab, .debug-panel-fab) {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 5px);
+  left: auto;
+  right: calc(8px + var(--slot) * var(--console-button));
+  height: 38px;
+  width: var(--console-button);
+  border: none;
+  color: #bdc9ca;
+  background: transparent;
+  backdrop-filter: none;
+  border-radius: 3px;
+}
+.scope-app .info-panel-fab {
+  --slot: 4;
+}
+.scope-app .recenter-fab {
+  --slot: 3;
+}
+.scope-app .layers-panel-fab {
+  --slot: 2;
+}
+.scope-app .options-panel-fab {
+  --slot: 1;
+}
+.scope-app .debug-panel-fab {
+  --slot: 0;
+}
+
+.scope-app
+  :is(
+    .info-panel-fab,
+    .recenter-fab,
+    .layers-panel-fab,
+    .options-panel-fab,
+    .debug-panel-fab
+  ):hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.scope-app :is(.options-panel, .layers-panel, .info-panel, .debug-panel) {
+  bottom: calc(var(--console-height) + 6px);
+  top: auto;
+  right: 8px;
+  left: auto;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - var(--console-height) - var(--stars-dcb-height) - 12px);
+  overflow-y: auto;
+  background: rgba(16, 20, 22, 0.97);
+  border-radius: 5px;
+}
+.scope-app .info-panel {
+  width: 380px;
+}
+.scope-app .legend-note p {
+  font-size: 13px;
+  color: #cfdbdb;
+  margin: 9px 0;
+  line-height: 1.4;
+}
+.scope-app .legend-note code {
+  color: #00ed00;
+}
+
+/* STARS square keys with paired half-height map keys and half-width WX keys. */
+.stars-dcb {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--stars-dcb-height);
+  display: flex;
+  align-items: stretch;
+  background: #000;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #365636 #020d02;
+  z-index: 12;
+  font:
+    bold 12px/1 'Courier New',
+    monospace;
+  touch-action: pan-x;
+}
+
+.stars-dcb-button,
+.stars-dcb-step,
+.stars-dcb-pair,
+.stars-dcb-spinner {
+  flex: 1 0 5.5em;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stars-dcb-button,
+.stars-dcb-step {
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 2px solid;
+  border-color: #2b3a2c #000 #000 #203321;
+  background: #002c04;
+  color: #f4fff0;
+  font: inherit;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.stars-dcb-button.active,
+.stars-dcb-button:active,
+.stars-dcb-step:active {
+  background: #005407;
+  border-color: #000 #283e29 #283e29 #000;
+}
+.stars-dcb-button.weather {
+  flex: 0.5 0 2.75em;
+}
+.stars-dcb-button.weather.active {
+  background: #50539a;
+  border-color: #000 #292942 #292942 #000;
+}
+.stars-dcb-button:disabled {
+  background: #414441;
+  color: #bbb;
+  border-color: #545754 #161716 #161716 #545754;
+  cursor: not-allowed;
+}
+.stars-dcb button:enabled:hover {
+  filter: brightness(1.35);
+}
+.stars-dcb button:focus-visible {
+  outline: 1px solid #ffef98;
+  outline-offset: -4px;
+}
+.stars-dcb-pair > button,
+.stars-dcb-spinner > button {
+  flex-basis: 0;
+}
+.stars-dcb-spinner.armed {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+.stars-dcb-step {
+  color: #ffff87;
+  background: #005607;
+  font-size: 17px;
+}
+.stars-dcb-step.done {
+  grid-column: span 2;
+  color: white;
+  font-size: 0.9em;
+  white-space: normal;
+}
+.stars-dcb.submenu > * {
+  max-width: 8em;
+}
+.stars-dcb.submenu > button:last-child {
+  position: sticky;
+  right: 0;
+}
+
+.stars-ssa {
+  position: absolute;
+  top: calc(var(--stars-dcb-height) + 42px);
+  left: clamp(36px, 4vw, 72px);
+  font:
+    bold 13px/1 'Courier New',
+    monospace;
+  letter-spacing: 0.05em;
+  text-shadow:
+    0 1px 2px #000,
+    0 -1px 2px #000,
+    1px 0 #000,
+    -1px 0 #000;
+  pointer-events: none;
+  z-index: 5;
+  white-space: pre;
+}
+.stars-ssa-triangle {
+  width: 11px;
+  height: 11px;
+  border: 1px solid currentColor;
+  margin-bottom: 3px;
+}
+.stars-ssa-triangle::before {
+  content: '';
+  display: block;
+  border: solid transparent;
+  border-width: 9px 4.5px 0;
+  border-top-color: red;
+}
+.stars-ssa-alert {
+  color: #ff4141;
+}
+.stars-prompt {
+  color: yellow;
+}
+
+.stars-compass-rose {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  fill: currentColor;
+  font:
+    bold 12px 'Courier New',
+    monospace;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.stars-compass-rose text {
+  stroke: none;
+}
+
+@media (max-width: 1000px) {
+  .scope-console {
+    gap: 10px;
+    padding-left: 10px;
+  }
+  .scope-console .logo-text {
+    display: none;
+  }
+  /* Leave the development indicator clear of the return button. */
+  .scope-console.dev {
+    padding-left: 62px;
+  }
+  .scope-warning {
+    font-size: 10px;
+  }
+}
+@media (max-width: 730px) {
+  .app.scope-app {
+    --console-height: calc(70px + env(safe-area-inset-bottom, 0px));
+    --console-button: clamp(29px, 8.5vw, 38px);
+  }
+  .scope-console {
+    padding-top: 21px;
+    gap: 8px;
+  }
+  .scope-facility {
+    flex: 1;
+    min-width: 0;
+  }
+  .scope-console .facility__value-container {
+    padding-inline: 4px;
+  }
+  .scope-console .facility__dropdown-indicator {
+    padding: 2px;
+  }
+  .scope-warning {
+    position: absolute;
+    inset: 6px 0 auto;
+  }
+  .scope-exit {
+    font-size: 11px;
+  }
+  .stars-ssa {
+    top: calc(var(--stars-dcb-height) + 34px);
+  }
+  .stars-compass-rose {
+    font-size: 10px;
+  }
+}
+@media (max-width: 520px) {
+  .scope-console .facility-name {
+    display: none;
   }
 }

@@ -1,5 +1,8 @@
 import { useState, type WheelEvent } from 'react';
+import { LEADER_DIRECTIONS } from '@/app/scene/tracon/label-declutter';
 import type {
+  ScopeBrightness,
+  ScopeCharacterSize,
   ScopeMapVisibility,
   ShorelineStatus,
   TraconDimension,
@@ -9,13 +12,14 @@ import {
   clampRange,
   RING_SPACING_STEPS_NM,
   stepAltitudeFilter,
+  stepBrightness,
   stepHistory,
   stepPtl,
   stepThrough
 } from './scope-settings';
 
 /** Fixed DCB height; floating controls below it are offset by this much. */
-export const STARS_DCB_HEIGHT_PX = 54;
+export const STARS_DCB_HEIGHT_PX = 66;
 
 function DcbToggle({
   top,
@@ -55,7 +59,7 @@ function DcbToggle({
 
 /**
  * STARS spinner: the mouse wheel over it steps the value; a click arms it,
- * showing increment and decrement halves for touch.
+ * showing increment and decrement buttons for touch and keyboard.
  */
 function DcbSpinner({
   top,
@@ -79,17 +83,23 @@ function DcbSpinner({
     <div
       className={`stars-dcb-spinner ${armed ? 'armed' : ''} ${disabled ? 'disabled' : ''}`}
       onWheel={handleWheel}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setArmed(false);
+        if (disabled || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+        event.preventDefault();
+        onStep(event.key === 'ArrowUp' ? 1 : -1, event.ctrlKey || event.shiftKey);
+      }}
       title={title}
     >
       {armed && !disabled ? (
         <>
           <button
             type="button"
-            className="stars-dcb-step"
-            aria-label={`${top} up`}
-            onClick={() => onStep(1, false)}
+            className="stars-dcb-step done"
+            aria-label={`Done adjusting ${top}`}
+            onClick={() => setArmed(false)}
           >
-            ▲ {value}
+            {top} {value}
           </button>
           <button
             type="button"
@@ -97,15 +107,15 @@ function DcbSpinner({
             aria-label={`${top} down`}
             onClick={() => onStep(-1, false)}
           >
-            ▼
+            −
           </button>
           <button
             type="button"
-            className="stars-dcb-step done"
-            aria-label={`Done adjusting ${top}`}
-            onClick={() => setArmed(false)}
+            className="stars-dcb-step"
+            aria-label={`${top} up`}
+            onClick={() => onStep(1, false)}
           >
-            {top}
+            +
           </button>
         </>
       ) : (
@@ -142,13 +152,29 @@ const MAP_BUTTONS: Array<{
   { key: 'specialUse', top: '10', bottom: 'SUA', quick: false }
 ];
 
-/**
- * The STARS display control bar across the top of the scope: RANGE, RR,
- * MAPS (a submenu of every video map, with the common ones also on the main
- * bar), WX1-WX6, HISTORY, PTL length and PTL ALL, plus the 2D/3D view
- * switch. `wxAvailableLevels` marks levels present in the data as AVL, as
- * STARS does.
- */
+const BRIGHTNESS_BUTTONS: [keyof ScopeBrightness, string, string, number][] = [
+  ['mapA', 'MPA', 'Primary video maps', 0],
+  ['mapB', 'MPB', 'Secondary video maps', 0],
+  ['full', 'FDB', 'Full data blocks', 25],
+  ['limited', 'LDB', 'Partial and limited data blocks', 0],
+  ['primary', 'PRI', 'Primary target symbols', 25],
+  ['history', 'HST', 'History dots', 0],
+  ['rings', 'RR', 'Range rings', 0],
+  ['compass', 'CMP', 'Compass rose', 0],
+  ['weather', 'WX', 'Weather', 0],
+  ['lists', 'LST', 'System status area', 25],
+  ['dcb', 'DCB', 'Display control bar', 50]
+];
+
+const SIZE_BUTTONS: [keyof ScopeCharacterSize, string, string][] = [
+  ['blocks', 'DATA BLK', 'Data blocks'],
+  ['lists', 'LISTS', 'System status area'],
+  ['position', 'POS', 'Position symbols'],
+  ['dcb', 'DCB', 'Display control bar']
+];
+
+type Menu = 'main' | 'maps' | 'brightness' | 'size';
+
 export function StarsDcb({
   settings,
   onSettingsChange,
@@ -167,7 +193,12 @@ export function StarsDcb({
   airspaceLayerVisible: boolean;
 }) {
   const is2d = dimension === '2d';
-  const [mapsMenuOpen, setMapsMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<Menu>('main');
+  const { brightness, characterSize } = settings;
+  const barStyle = {
+    filter: `brightness(${brightness.dcb}%)`,
+    fontSize: `${11 + characterSize.dcb}px`
+  };
   const mapDisabledReason = (key: keyof ScopeMapVisibility): string | null => {
     if (key === 'shoreline' && shorelineStatus === 'unavailable') {
       return 'Shoreline unavailable: elevation tiles failed to load';
@@ -196,23 +227,70 @@ export function StarsDcb({
     );
   };
 
-  if (mapsMenuOpen) {
+  if (menu !== 'main') {
     return (
-      <div className="stars-dcb" role="toolbar" aria-label="STARS video maps">
+      <div
+        key={menu}
+        className="stars-dcb submenu"
+        style={barStyle}
+        role="toolbar"
+        aria-label={menu === 'maps' ? 'STARS video maps' : `STARS ${menu}`}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setMenu('main');
+        }}
+      >
+        {menu === 'maps' && MAP_BUTTONS.map(mapToggle)}
+        {menu === 'brightness' &&
+          BRIGHTNESS_BUTTONS.map(([key, label, title, min]) => (
+            <DcbSpinner
+              key={key}
+              top={label}
+              title={title + ' brightness'}
+              disabled={!is2d && (key === 'compass' || key === 'weather')}
+              value={brightness[key] === 0 ? 'OFF' : String(brightness[key])}
+              onStep={(delta) =>
+                onSettingsChange({
+                  brightness: { ...brightness, [key]: stepBrightness(brightness[key], delta, min) }
+                })
+              }
+            />
+          ))}
+        {menu === 'size' &&
+          SIZE_BUTTONS.map(([key, label, title]) => (
+            <DcbSpinner
+              key={key}
+              top={label}
+              title={title + ' character size'}
+              value={String(characterSize[key])}
+              onStep={(delta) =>
+                onSettingsChange({
+                  characterSize: {
+                    ...characterSize,
+                    [key]: Math.max(0, Math.min(key === 'dcb' ? 2 : 5, characterSize[key] + delta))
+                  }
+                })
+              }
+            />
+          ))}
         <DcbToggle
           top="DONE"
           active
           title="Back to the main display controls"
-          onClick={() => setMapsMenuOpen(false)}
+          onClick={() => setMenu('main')}
         />
-        <span className="stars-dcb-gap" aria-hidden="true" />
-        {MAP_BUTTONS.map(mapToggle)}
       </div>
     );
   }
 
+  const quick = MAP_BUTTONS.filter((button) => button.quick);
   return (
-    <div className="stars-dcb" role="toolbar" aria-label="STARS display controls">
+    <div
+      key="main"
+      className="stars-dcb"
+      style={barStyle}
+      role="toolbar"
+      aria-label="STARS display controls"
+    >
       <DcbSpinner
         top="RANGE"
         value={String(settings.rangeNm)}
@@ -232,15 +310,31 @@ export function StarsDcb({
           })
         }
       />
-      <span className="stars-dcb-gap" aria-hidden="true" />
-      <DcbToggle
-        top="MAPS"
-        active={false}
-        title="All video maps"
-        onClick={() => setMapsMenuOpen(true)}
-      />
-      {MAP_BUTTONS.filter((button) => button.quick).map(mapToggle)}
-      <span className="stars-dcb-gap" aria-hidden="true" />
+      <div className="stars-dcb-pair">
+        <DcbToggle
+          top="PLACE RR"
+          active={settings.placingRings}
+          disabled={!is2d}
+          title="Place the range rings at the next point clicked on the scope"
+          onClick={() => onSettingsChange({ placingRings: !settings.placingRings })}
+        />
+        <DcbToggle
+          top="RR CNTR"
+          active={settings.ringCenter !== null}
+          disabled={!is2d}
+          title="Return range rings to the display center"
+          onClick={() => onSettingsChange({ ringCenter: null, placingRings: false })}
+        />
+      </div>
+      <DcbToggle top="MAPS" active={false} title="All video maps" onClick={() => setMenu('maps')} />
+      {quick.map(
+        (button, index) =>
+          index % 2 === 0 && (
+            <div className="stars-dcb-pair" key={button.key}>
+              {quick.slice(index, index + 2).map(mapToggle)}
+            </div>
+          )
+      )}
       {settings.wxLevels.map((selected, index) => {
         const level = index + 1;
         return (
@@ -260,7 +354,41 @@ export function StarsDcb({
           />
         );
       })}
-      <span className="stars-dcb-gap" aria-hidden="true" />
+      <DcbToggle
+        top="BRITE"
+        active={false}
+        title="Adjust display brightness"
+        onClick={() => setMenu('brightness')}
+      />
+      <DcbToggle
+        top="CHAR"
+        bottom="SIZE"
+        active={false}
+        title="Adjust character sizes"
+        onClick={() => setMenu('size')}
+      />
+      <DcbSpinner
+        top="LDR DIR"
+        value={LEADER_DIRECTIONS[settings.leaderDirection].name}
+        title="Preferred leader direction"
+        onStep={(delta) => {
+          const next =
+            (LEADER_DIRECTIONS[settings.leaderDirection].bearing + delta * 45 + 360) % 360;
+          onSettingsChange({
+            leaderDirection: LEADER_DIRECTIONS.findIndex((dir) => dir.bearing === next)
+          });
+        }}
+      />
+      <DcbSpinner
+        top="LDR"
+        value={String(settings.leaderLength)}
+        title="Leader line length"
+        onStep={(delta) =>
+          onSettingsChange({
+            leaderLength: Math.max(0, Math.min(7, settings.leaderLength + delta))
+          })
+        }
+      />
       <DcbSpinner
         top="HISTORY"
         value={String(settings.historyDotCount)}
@@ -275,13 +403,21 @@ export function StarsDcb({
         title="Predicted track line length in minutes"
         onStep={(delta) => onSettingsChange({ ptlMinutes: stepPtl(settings.ptlMinutes, delta) })}
       />
-      <DcbToggle
-        top="PTL"
-        bottom="ALL"
-        active={settings.ptlAll}
-        title="Predicted track lines on all tracks"
-        onClick={() => onSettingsChange({ ptlAll: !settings.ptlAll })}
-      />
+      <div className="stars-dcb-pair">
+        <DcbToggle
+          top="PTL"
+          bottom="ALL"
+          active={settings.ptlAll}
+          title="Predicted track lines on all tracks"
+          onClick={() => onSettingsChange({ ptlAll: !settings.ptlAll })}
+        />
+        <DcbToggle
+          top="QL ALL"
+          active={settings.quickLook}
+          title="Quick Look — expand all flight IDs within the altitude filter"
+          onClick={() => onSettingsChange({ quickLook: !settings.quickLook })}
+        />
+      </div>
       <DcbSpinner
         top="ALT FIL"
         value={String(Math.round(settings.altitudeFilterHighFeet / 100)).padStart(3, '0')}
@@ -292,17 +428,18 @@ export function StarsDcb({
           })
         }
       />
-      <span className="stars-dcb-gap" aria-hidden="true" />
-      {(['2d', '3d'] as const).map((value) => (
-        <DcbToggle
-          key={value}
-          top="VIEW"
-          bottom={value.toUpperCase()}
-          active={dimension === value}
-          title={value === '2d' ? 'Top-down scope' : 'Perspective 3D view'}
-          onClick={() => onDimensionChange(value)}
-        />
-      ))}
+      <div className="stars-dcb-pair">
+        {(['2d', '3d'] as const).map((value) => (
+          <DcbToggle
+            key={value}
+            top="VIEW"
+            bottom={value.toUpperCase()}
+            active={dimension === value}
+            title={value === '2d' ? 'Top-down scope' : 'Perspective 3D view'}
+            onClick={() => onDimensionChange(value)}
+          />
+        ))}
+      </div>
     </div>
   );
 }

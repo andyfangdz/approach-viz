@@ -24,6 +24,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFill[${SCOPE_WX_LEVEL_COUNT}];
   uniform float uStipple[${SCOPE_WX_LEVEL_COUNT}];
   uniform vec3 uStippleColor;
+  uniform float uBrightness;
   uniform float uPixelRatio;
   in vec2 vUv;
   out vec4 fragColor;
@@ -44,7 +45,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       float column = mod(cell.x + (mod(floor(cell.y / pitch), 2.0) * pitch * 0.5), pitch);
       if (row < 1.0 && column < 1.0) color = uStippleColor;
     }
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color * uBrightness, 1.0);
   }
 `;
 
@@ -57,11 +58,13 @@ const FRAGMENT_SHADER = /* glsl */ `
 export function ScopeWeather({
   composite,
   floorY,
-  enabledLevels
+  enabledLevels,
+  brightness
 }: {
   composite: NexradCompositeSurface;
   floorY: number;
   enabledLevels: readonly boolean[];
+  brightness: number;
 }) {
   const invalidate = useThree((state) => state.invalidate);
   const pixelRatio = useThree((state) => state.viewport.dpr);
@@ -120,6 +123,7 @@ export function ScopeWeather({
           uStippleColor: {
             value: new THREE.Color().setStyle(SCOPE_WX_STIPPLE_COLOR, THREE.LinearSRGBColorSpace)
           },
+          uBrightness: { value: 1 },
           uPixelRatio: { value: 1 }
         },
         vertexShader: VERTEX_SHADER,
@@ -138,9 +142,11 @@ export function ScopeWeather({
     material.uniforms.uEnabled.value = Array.from({ length: SCOPE_WX_LEVEL_COUNT }, (_, i) =>
       enabledLevels[i] ? 1 : 0
     );
+    // The reference palette is calibrated at WX 35.
+    material.uniforms.uBrightness.value = brightness / 35;
     material.uniforms.uPixelRatio.value = pixelRatio;
     invalidate();
-  }, [material, texture, enabledLevels, pixelRatio, invalidate]);
+  }, [material, texture, enabledLevels, pixelRatio, brightness, invalidate]);
 
   return (
     <mesh

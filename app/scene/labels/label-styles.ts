@@ -185,8 +185,8 @@ const SCOPE_OUTLINE: LabelTextShadow[] = [{ color: 'rgba(0, 0, 0, 1)', blurPx: 2
 /** STARS data block line (unowned tracks are green). */
 export const DATA_BLOCK_LABEL_STYLE: LabelStyle = {
   fontFamily: SCOPE_MONO,
-  fontSizePx: 12,
-  fontWeight: 500,
+  fontSizePx: 13,
+  fontWeight: 700,
   color: '#00ff00',
   lineHeight: 1.05,
   textShadows: SCOPE_OUTLINE

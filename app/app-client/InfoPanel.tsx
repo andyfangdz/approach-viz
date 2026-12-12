@@ -29,30 +29,71 @@ export function InfoPanel({
     );
   }
 
+  const heading = (
+    <div className="section-header">
+      <h3>Legend</h3>
+      <button
+        type="button"
+        className="info-panel-close"
+        onClick={onToggleLegend}
+        title="Hide legend"
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path
+            d="M2 2l10 10M12 2L2 12"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+  if (viewMode === 'tracon') {
+    return (
+      <div className="info-panel compact">
+        {heading}
+        <div className="legend-note">
+          {traconScene && (
+            <p>
+              <strong>
+                {traconScene.facilityId} · {traconScene.facilityName}
+              </strong>
+              <br />
+              {traconScene.airports.map((a) => a.airport.id).join(' ')}
+            </p>
+          )}
+          <p>
+            Blue dots show airborne ADS-B targets and their recent positions. The asterisk means
+            there is no ownership information. Tap a target to show or hide its callsign. QL ALL
+            shows all flight IDs within the altitude filter.
+          </p>
+          <p>
+            <code>045 21</code> means 4,500 ft and 210 kt. Targets without flight IDs show altitude
+            alone. ALT FIL hides blocks above the selected altitude in hundreds of feet.
+          </p>
+          <p>
+            Swipe the control bar for more keys. Use the wheel over a value or tap it for − and +.
+            BRITE adjusts brightness. CHAR SIZE changes text size. LDR sets leader length and LDR
+            DIR sets the preferred direction.
+          </p>
+          <p>
+            In 2D, select PLACE RR and tap the scope to anchor the rings. RR CNTR returns them to
+            the center. Bearings are true. The map covers member airports, not official TRACON
+            boundaries.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const selectedApproach = sceneData.approaches.find(
     (approach) => approach.procedureId === sceneData.selectedApproachId
   );
 
   return (
     <div className="info-panel compact">
-      <div className="section-header">
-        <h3>Legend</h3>
-        <button
-          type="button"
-          className="info-panel-close"
-          onClick={onToggleLegend}
-          title="Hide legend"
-        >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path
-              d="M2 2l10 10M12 2L2 12"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-      </div>
+      {heading}
       <div className="legend compact">
         <div className="legend-item">
           <div className="legend-color final" />
@@ -123,27 +164,7 @@ export function InfoPanel({
           <span>D</span>
         </div>
       </div>
-      {viewMode === 'tracon' && (
-        <div className="legend-note">
-          {traconScene && (
-            <>
-              <strong>
-                {traconScene.facilityId} {traconScene.facilityName}
-              </strong>{' '}
-              ({traconScene.rangeNm} NM): {traconScene.airports.map((a) => a.airport.id).join(' ')}.
-              Coverage is centered on these airports; official TRACON boundaries are not in the FAA
-              data this app uses.{' '}
-            </>
-          )}
-          STARS symbology: blue target with <code>*</code> (no track owner in ADS-B data), blue
-          history dots, and a one-line data block of altitude (hundreds of ft) and ground speed
-          (tens of kt), or altitude only without a flight ID. Click a target for its callsign; ALT
-          FIL hides data blocks above that altitude. Video maps (MAPS) are drawn from FAA data:
-          shoreline, runways, approach finals and fixes, navaids, STAR routes, Class B/C/D, the
-          facility MVA chart, and special use airspace; bearings are true.
-        </div>
-      )}
-      {viewMode === 'scene' && plateOverlayEnabled && !hasApproachPlate && (
+      {plateOverlayEnabled && !hasApproachPlate && (
         <div className="legend-note">No FAA plate matched this approach.</div>
       )}
       {selectedApproachSource === 'historical' && (

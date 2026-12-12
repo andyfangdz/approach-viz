@@ -881,6 +881,7 @@ export function NexradVolumeOverlay({
         composite={compositeSurface}
         floorY={scopeWeather.floorY}
         enabledLevels={scopeWeather.levels}
+        brightness={scopeWeather.brightness}
       />
     ) : null;
   }

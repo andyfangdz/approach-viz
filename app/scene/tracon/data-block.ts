@@ -51,12 +51,15 @@ export function dataBlockKind(
   associated: boolean,
   altitudeFeet: number,
   forcedFull: boolean,
-  filter: AltitudeFilter
+  filter: AltitudeFilter,
+  quickLook = false
 ): DataBlockKind {
   if (forcedFull) return 'full';
-  if (!Number.isFinite(altitudeFeet)) return associated ? 'partial' : 'limited';
-  if (altitudeFeet > filter.highFeet) return 'none';
-  if (filter.lowFeet !== null && altitudeFeet < filter.lowFeet) return 'none';
+  if (Number.isFinite(altitudeFeet)) {
+    if (altitudeFeet > filter.highFeet) return 'none';
+    if (filter.lowFeet !== null && altitudeFeet < filter.lowFeet) return 'none';
+  }
+  if (associated && quickLook) return 'full';
   return associated ? 'partial' : 'limited';
 }
 

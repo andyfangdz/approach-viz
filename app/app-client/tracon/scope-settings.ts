@@ -27,13 +27,32 @@ export function defaultScopeSettings(rangeNm: number): TraconScopeSettings {
   return {
     rangeNm: clampRange(rangeNm),
     ringSpacingNm: 10,
+    ringCenter: null,
+    placingRings: false,
+    brightness: {
+      mapA: 40,
+      mapB: 25,
+      rings: 15,
+      compass: 55,
+      full: 100,
+      limited: 80,
+      primary: 90,
+      history: 70,
+      weather: 35,
+      lists: 85,
+      dcb: 100
+    },
+    characterSize: { blocks: 1, lists: 1, position: 1, dcb: 1 },
+    leaderDirection: 0,
+    leaderLength: 2,
+    quickLook: false,
     // A position's primary map; arrivals, MVA, SUA, and Class C/D clutter a
     // facility-wide scope and are one button away.
     maps: {
       shoreline: true,
       runways: true,
       finals: true,
-      fixes: true,
+      fixes: false,
       navaids: true,
       arrivals: false,
       classB: true,
@@ -81,4 +100,9 @@ export function stepPtl(current: number, delta: number): number {
 /** Weather levels present in the current data, from its strongest echo. */
 export function availableWxLevels(maxDbz: number | null): number {
   return maxDbz === null ? 0 : scopeWxLevel(maxDbz);
+}
+
+/** BRITE spinners move in 5% increments. Some essential items must stay visible. */
+export function stepBrightness(current: number, delta: number, minimum: number): number {
+  return Math.max(minimum, Math.min(100, current + Math.sign(delta) * 5));
 }

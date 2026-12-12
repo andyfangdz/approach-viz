@@ -11,6 +11,7 @@ import {
   shortDataBlockLine
 } from './data-block';
 import {
+  dataBlockLayout,
   declutterBoxes,
   LEADER_DIRECTIONS,
   placeDataBlocks,
@@ -37,6 +38,7 @@ import {
   availableWxLevels,
   clampRange,
   RING_SPACING_STEPS_NM,
+  stepBrightness,
   stepAltitudeFilter,
   stepPtl,
   stepThrough
@@ -517,4 +519,47 @@ test('placeDataBlocks keeps text off targets that have no data block', () => {
   const [direction] = placeDataBlocks([block], [[130, 81]]);
   assert.notEqual(LEADER_DIRECTIONS[direction].keypad, 9);
   assert.deepEqual(placeDataBlocks([block]), [0]);
+});
+
+test('Quick Look expands associated traffic within the filter, selections override the filter', () => {
+  const filter = { lowFeet: 1000, highFeet: 18000 };
+  assert.equal(dataBlockKind(true, 1400, false, filter, true), 'full');
+  assert.equal(dataBlockKind(true, Number.NaN, false, filter, true), 'full');
+  assert.equal(dataBlockKind(false, 1400, false, filter, true), 'limited');
+  assert.equal(dataBlockKind(true, 900, false, filter, true), 'none');
+  assert.equal(dataBlockKind(true, 20000, false, filter, true), 'none');
+  assert.equal(dataBlockKind(true, 20000, true, filter, true), 'full');
+});
+
+test('BRITE steps in five percent increments and respects the group minimum', () => {
+  assert.equal(stepBrightness(25, -1, 25), 25);
+  assert.equal(stepBrightness(5, -1, 0), 0);
+  assert.equal(stepBrightness(35, 1, 0), 40);
+  assert.equal(stepBrightness(100, 1, 0), 100);
+});
+
+test('leader settings change the same endpoints and metrics used for decluttering', () => {
+  const block = { screen: [100, 100] as const, chars: 6, lines: 1 as const, previous: null };
+  for (const [preferred, dir] of LEADER_DIRECTIONS.entries()) {
+    const layout = dataBlockLayout(preferred, 7, 5);
+    const leader = layout.leaders[preferred];
+    assert.equal(placeDataBlocks([block], [], layout)[0], preferred);
+    assert.ok(Math.abs(Math.hypot(...leader.toPx) - 63) < 1);
+    assert.equal(leader.side, dir.bearing > 180 ? -1 : 1);
+    assert.equal(layout.fontSize, 17);
+    const zero = dataBlockLayout(preferred, 0).leaders[preferred];
+    assert.deepEqual(zero.fromPx, zero.toPx);
+  }
+  const east = LEADER_DIRECTIONS.findIndex((d) => d.name === 'E');
+  // At the small size this fits to the east. The larger text hits the other target.
+  assert.equal(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 0))[0], east);
+  assert.notEqual(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 5))[0], east);
+  assert.notEqual(
+    placeDataBlocks([block], [], dataBlockLayout(east), undefined, [[124, 90, 200, 110]])[0],
+    east
+  );
+  // A previously clear leader near the right edge should point back into the scope.
+  const layout = dataBlockLayout(east);
+  const [placed] = placeDataBlocks([{ ...block, previous: east }], [], layout, [0, 0, 110, 200]);
+  assert.equal(layout.leaders[placed].side, -1);
 });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { ScopeMapVisibility, ShorelineStatus } from '@/app/app-client/types';
+import type { TraconScopeSettings, ShorelineStatus } from '@/app/app-client/types';
 import type { AirspaceFeature, TraconVideoMapData } from '@/lib/types';
 import { buildShorelineWithWorker } from '../geometry/scene-geometry-client';
 import { SceneLabels, type LabelSizing, type SceneLabel } from '../labels/SceneLabels';
@@ -12,7 +12,8 @@ import {
   type ScopeMapLabel,
   type ScopeMapSymbols
 } from './scope-geometry';
-import { SCOPE_COLORS } from './scope-colors';
+import { scopeGray } from './scope-colors';
+import { useScopeTap } from './use-scope-tap';
 import { ScreenMarks, type ScreenMarkGlyph } from './ScreenMarks';
 import {
   centeredLabelBox,
@@ -30,10 +31,11 @@ const MAP_SYMBOL_RENDER_ORDER = 900;
 const FIX_GLYPH: ScreenMarkGlyph = { kind: 'triangle', sizePx: 9, strokePx: 1.1 };
 const VOR_GLYPH: ScreenMarkGlyph = { kind: 'hexagon', sizePx: 13, strokePx: 1.1 };
 const NDB_GLYPH: ScreenMarkGlyph = { kind: 'ring', sizePx: 9, strokePx: 1.1 };
-const MAP_A_COLORS = [SCOPE_COLORS.mapA] as const;
-const MAP_B_COLORS = [SCOPE_COLORS.mapB] as const;
-const MAP_A_LABEL_STYLE = scopeMapLabelStyle(SCOPE_COLORS.mapA);
-const MAP_B_LABEL_STYLE = scopeMapLabelStyle(SCOPE_COLORS.mapB);
+function mapPalette(percent: number) {
+  const color = scopeGray(percent);
+  return { color, colors: [color], style: scopeMapLabelStyle(color) };
+}
+
 /** Symbol names sit to the right of the symbol. */
 const SYMBOL_LABEL_OFFSET_PX = 8;
 const SYMBOL_LABEL_SIZING: LabelSizing = {
@@ -224,7 +226,7 @@ function MapLines({
  * plane: sea-level shoreline (traced in the scene-geometry worker), runways
  * of every airport in range, member airports' approach finals and fixes,
  * navaids, STAR routes, the facility MVA chart, special use airspace, and
- * Class B and C/D boundaries. Rings are centered on the facility. Map text
+ * Class B and C/D boundaries. 2D rings follow the camera until placed. Map text
  * is thinned so labels never overprint (see `useDeclutteredLabels`).
  */
 export function TraconScope({
@@ -233,11 +235,11 @@ export function TraconScope({
   videoMapData,
   airspace,
   floorY,
-  ringSpacingNm,
+  settings,
+  onPlaceRings,
   ringMaxRadiusNm,
   shorelineRadiusNm,
-  maps,
-  showAirspaceMaps,
+  is2d,
   onShorelineStatusChange
 }: {
   centerLat: number;
@@ -245,16 +247,39 @@ export function TraconScope({
   videoMapData: TraconVideoMapData;
   airspace: AirspaceFeature[];
   floorY: number;
-  /** 0 hides the rings. */
-  ringSpacingNm: number;
+  settings: TraconScopeSettings;
+  onPlaceRings: (center: readonly [number, number]) => void;
   ringMaxRadiusNm: number;
   shorelineRadiusNm: number;
-  maps: ScopeMapVisibility;
   /** The 3D view shows airspace as volumes instead. */
-  showAirspaceMaps: boolean;
+  is2d: boolean;
   onShorelineStatusChange?: (status: ShorelineStatus) => void;
 }) {
   const invalidate = useThree((state) => state.invalidate);
+  const { brightness, ringSpacingNm, ringCenter, placingRings } = settings;
+  const primary = useMemo(() => mapPalette(brightness.mapA), [brightness.mapA]);
+  const secondary = useMemo(() => mapPalette(brightness.mapB), [brightness.mapB]);
+  const maps = useMemo(() => {
+    const visible = settings.maps;
+    if (brightness.mapA && brightness.mapB) return visible;
+    return {
+      ...visible,
+      ...(!brightness.mapA && {
+        shoreline: false,
+        runways: false,
+        finals: false,
+        fixes: false,
+        navaids: false
+      }),
+      ...(!brightness.mapB && {
+        arrivals: false,
+        classB: false,
+        classCD: false,
+        mva: false,
+        specialUse: false
+      })
+    };
+  }, [settings.maps, brightness.mapA, brightness.mapB]);
   const y = floorY + MAP_OFFSET_NM;
   const videoMap = useMemo(
     () => buildScopeVideoMap(videoMapData, airspace, centerLat, centerLon, y),
@@ -264,6 +289,20 @@ export function TraconScope({
     () => buildRangeRings(ringSpacingNm, ringMaxRadiusNm, y),
     [ringSpacingNm, ringMaxRadiusNm, y]
   );
+
+  const ringGroup = useRef<THREE.Group>(null);
+  useFrame(({ camera }) => {
+    if (!ringGroup.current) return;
+    if (is2d && camera instanceof THREE.OrthographicCamera) {
+      ringGroup.current.position.set(
+        ringCenter?.[0] ?? camera.position.x,
+        0,
+        ringCenter?.[1] ?? camera.position.z
+      );
+    } else {
+      ringGroup.current.position.set(0, 0, 0);
+    }
+  });
 
   // Declutter order: navaids, approach fixes, STAR fixes, SUA, MVA.
   const labelGroups = useMemo<MapLabelGroup[]>(() => {
@@ -281,6 +320,13 @@ export function TraconScope({
   }, [videoMap, maps]);
   const { groupRef, shown } = useDeclutteredLabels(labelGroups);
   const [vorShown, ndbShown, fixShown, arrivalShown, specialUseShown, mvaShown] = shown;
+
+  const camera = useThree((state) => state.camera);
+  useScopeTap(placingRings && is2d, (x, y, width, height) => {
+    if (!(camera instanceof THREE.OrthographicCamera)) return;
+    const point = new THREE.Vector3((2 * x) / width - 1, 1 - (2 * y) / height, 0).unproject(camera);
+    onPlaceRings([point.x, point.z]);
+  });
 
   const shorelineKey = `${centerLat}|${centerLon}|${shorelineRadiusNm}|${y}`;
   const [shoreline, setShoreline] = useState<{ key: string; segments: Float32Array } | null>(null);
@@ -324,80 +370,82 @@ export function TraconScope({
 
   return (
     <group ref={groupRef}>
-      <MapLines segments={rings} color={SCOPE_COLORS.rangeRing} visible={ringSpacingNm > 0} />
+      <group ref={ringGroup}>
+        <MapLines
+          segments={rings}
+          color={scopeGray(brightness.rings)}
+          visible={ringSpacingNm > 0 && brightness.rings > 0}
+        />
+      </group>
       {shorelineSegments && (
-        <MapLines segments={shorelineSegments} color={SCOPE_COLORS.mapA} visible={maps.shoreline} />
+        <MapLines segments={shorelineSegments} color={primary.color} visible={maps.shoreline} />
       )}
-      <MapLines
-        segments={videoMap.runwaySegments}
-        color={SCOPE_COLORS.mapA}
-        visible={maps.runways}
-      />
-      <MapLines segments={videoMap.finalSegments} color={SCOPE_COLORS.mapA} visible={maps.finals} />
+      <MapLines segments={videoMap.runwaySegments} color={primary.color} visible={maps.runways} />
+      <MapLines segments={videoMap.finalSegments} color={primary.color} visible={maps.finals} />
       <MapSymbols
         symbols={videoMap.approachFixes}
         labelsShown={fixShown}
         glyph={FIX_GLYPH}
-        colors={MAP_A_COLORS}
-        labelStyle={MAP_A_LABEL_STYLE}
+        colors={primary.colors}
+        labelStyle={primary.style}
         visible={maps.fixes}
       />
       <MapSymbols
         symbols={videoMap.vors}
         labelsShown={vorShown}
         glyph={VOR_GLYPH}
-        colors={MAP_A_COLORS}
-        labelStyle={MAP_A_LABEL_STYLE}
+        colors={primary.colors}
+        labelStyle={primary.style}
         visible={maps.navaids}
       />
       <MapSymbols
         symbols={videoMap.ndbs}
         labelsShown={ndbShown}
         glyph={NDB_GLYPH}
-        colors={MAP_A_COLORS}
-        labelStyle={MAP_A_LABEL_STYLE}
+        colors={primary.colors}
+        labelStyle={primary.style}
         visible={maps.navaids}
       />
       <MapLines
         segments={videoMap.arrivalSegments}
-        color={SCOPE_COLORS.mapB}
+        color={secondary.color}
         visible={maps.arrivals}
       />
       <MapSymbols
         symbols={videoMap.arrivalFixes}
         labelsShown={arrivalShown}
         glyph={FIX_GLYPH}
-        colors={MAP_B_COLORS}
-        labelStyle={MAP_B_LABEL_STYLE}
+        colors={secondary.colors}
+        labelStyle={secondary.style}
         visible={maps.arrivals}
       />
-      <MapLines segments={videoMap.mvaSegments} color={SCOPE_COLORS.mapB} visible={maps.mva} />
+      <MapLines segments={videoMap.mvaSegments} color={secondary.color} visible={maps.mva} />
       <AreaLabels
         labels={videoMap.mvaLabels}
-        style={MAP_B_LABEL_STYLE}
+        style={secondary.style}
         shown={mvaShown}
         visible={maps.mva}
       />
       <MapLines
         segments={videoMap.specialUseSegments}
-        color={SCOPE_COLORS.mapB}
+        color={secondary.color}
         visible={maps.specialUse}
       />
       <AreaLabels
         labels={videoMap.specialUseLabels}
-        style={MAP_B_LABEL_STYLE}
+        style={secondary.style}
         shown={specialUseShown}
         visible={maps.specialUse}
       />
       <MapLines
         segments={videoMap.classBSegments}
-        color={SCOPE_COLORS.mapB}
-        visible={showAirspaceMaps && maps.classB}
+        color={secondary.color}
+        visible={is2d && maps.classB}
       />
       <MapLines
         segments={videoMap.classCDSegments}
-        color={SCOPE_COLORS.mapB}
-        visible={showAirspaceMaps && maps.classCD}
+        color={secondary.color}
+        visible={is2d && maps.classCD}
       />
     </group>
   );

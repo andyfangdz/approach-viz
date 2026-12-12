@@ -398,6 +398,7 @@ export const SceneCanvas = memo(function SceneCanvas({
   traconScene,
   traconScopeSettings,
   onTraconScopeRangeChange,
+  onPlaceRings,
   onShorelineStatusChange,
   retinaRendering,
   missedApproachStartAltitudeFeet,
@@ -447,8 +448,12 @@ export const SceneCanvas = memo(function SceneCanvas({
   const traconRingMaxRadiusNm = traconMapRadiusNm;
   const traconFloorY = altToY(floorElevationFeet, verticalScale);
   const scopeWeather = useMemo(
-    () => ({ levels: traconScopeSettings.wxLevels, floorY: traconFloorY }),
-    [traconScopeSettings.wxLevels, traconFloorY]
+    () => ({
+      levels: traconScopeSettings.wxLevels,
+      floorY: traconFloorY,
+      brightness: traconScopeSettings.brightness.weather
+    }),
+    [traconScopeSettings.wxLevels, traconFloorY, traconScopeSettings.brightness.weather]
   );
   const sceneAirports = useMemo<SceneAirport[]>(() => {
     if (tracon) {
@@ -521,11 +526,11 @@ export const SceneCanvas = memo(function SceneCanvas({
             videoMapData={tracon.videoMap}
             airspace={airspaceVisible ? tracon.airspace : NO_AIRSPACE}
             floorY={traconFloorY}
-            ringSpacingNm={traconScopeSettings.ringSpacingNm}
+            settings={traconScopeSettings}
+            onPlaceRings={onPlaceRings}
             ringMaxRadiusNm={traconRingMaxRadiusNm}
             shorelineRadiusNm={traconMapRadiusNm}
-            maps={traconScopeSettings.maps}
-            showAirspaceMaps={isTracon2d}
+            is2d={isTracon2d}
             onShorelineStatusChange={onShorelineStatusChange}
           />
         )}
@@ -678,13 +683,8 @@ export const SceneCanvas = memo(function SceneCanvas({
               showDepartedTrafficTrails={showDepartedTrafficTrails}
               historyMinutes={trafficHistoryMinutes}
               applyEarthCurvatureCompensation={isTiledSurface}
-              presentation={isTracon ? 'scope' : 'scene'}
+              scopeSettings={isTracon ? traconScopeSettings : undefined}
               showAltitudeStalks={isTracon && !isTracon2d}
-              scopeHistoryDotCount={traconScopeSettings.historyDotCount}
-              scopePredictedTrackMinutes={
-                traconScopeSettings.ptlAll ? traconScopeSettings.ptlMinutes : 0
-              }
-              scopeAltitudeFilterHighFeet={traconScopeSettings.altitudeFilterHighFeet}
               radiusNm={
                 tracon ? Math.min(traconMapRadiusNm, TRACON_TRAFFIC_MAX_RADIUS_NM) : undefined
               }

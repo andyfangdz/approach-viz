@@ -1,6 +1,7 @@
-import type { LayerState, LayerId } from './types';
+import type { LayerState, LayerId, TraconDimension } from './types';
 
 interface LayersPanelProps {
+  scope?: TraconDimension;
   layersCollapsed: boolean;
   onToggleLayers: () => void;
   layers: LayerState;
@@ -30,6 +31,7 @@ const WEATHER_LAYERS: LayerDef[] = [
 ];
 
 export function LayersPanel({
+  scope,
   layersCollapsed,
   onToggleLayers,
   layers,
@@ -70,6 +72,12 @@ export function LayersPanel({
     );
   }
 
+  const baseLayers = scope
+    ? UNGROUPED_LAYERS.filter(({ id }) => id === 'airspace' || id === 'adsb')
+    : UNGROUPED_LAYERS;
+  const weatherLayers =
+    scope === '2d' ? WEATHER_LAYERS.filter(({ id }) => id === 'probsevere') : WEATHER_LAYERS;
+
   return (
     <div className="layers-panel compact">
       <div className="section-header">
@@ -92,7 +100,7 @@ export function LayersPanel({
         </button>
       </div>
 
-      {UNGROUPED_LAYERS.map(({ id, label }) => (
+      {baseLayers.map(({ id, label }) => (
         <label key={id} className="options-toggle-row">
           <span className="options-toggle-copy">
             <span className="options-toggle-title">{label}</span>
@@ -110,7 +118,7 @@ export function LayersPanel({
         <span className="layers-group-label">Weather</span>
       </div>
 
-      {WEATHER_LAYERS.map(({ id, label }) => (
+      {weatherLayers.map(({ id, label }) => (
         <label key={id} className="options-toggle-row">
           <span className="options-toggle-copy">
             <span className="options-toggle-title">{label}</span>
