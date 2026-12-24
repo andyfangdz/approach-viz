@@ -295,16 +295,8 @@ pub fn decode_and_prepare_mrms_volume(
         Err(error) => return MrmsRenderVolume::failed(error),
     };
 
-    let phase_mode = match phase_mode {
-        1 => crate::types::PhaseMode::Surface,
-        _ => crate::types::PhaseMode::Altitude,
-    };
-    let declutter_mode = match declutter_mode {
-        1 => crate::types::DeclutterMode::Low,
-        2 => crate::types::DeclutterMode::Mid,
-        3 => crate::types::DeclutterMode::High,
-        _ => crate::types::DeclutterMode::All,
-    };
+    let phase_mode = crate::types::PhaseMode::from_wire(phase_mode);
+    let declutter_mode = crate::types::DeclutterMode::from_wire(declutter_mode);
 
     let prepared = crate::mrms_preprocess::prepare_volume(
         &vol_view,
