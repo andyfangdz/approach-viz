@@ -112,7 +112,7 @@ const NODES: SysNode[] = [
     color: '#6ea8ff',
     title: 'Data Pipeline',
     sub: 'download-data → build-db',
-    desc: 'Build-time scripts download CIFP, the approach-reference release, pinned airspace GeoJSON and the FAA obstacle file, match approach references once, and compile everything into approach-viz.sqlite with R-tree spatial indexes. Web and native both read this database.',
+    desc: 'Build-time scripts download CIFP, the approach-reference release, pinned airspace GeoJSON and the FAA obstacle file, match approach references once, and compile everything into approach-viz.sqlite with R-tree spatial indexes. The web app reads this database.',
     jump: 'cifp'
   },
   {
@@ -147,8 +147,8 @@ const NODES: SysNode[] = [
     h: 104,
     color: '#ffb52e',
     title: 'approach-viz-core',
-    sub: 'one crate · three targets',
-    desc: 'The shared Rust engine: approach-path geometry, WGS84 projection, MRMS preparation and render outputs, traffic merging, and the wire-format decoders. Built as an rlib (runtime), WASM (web) and a UniFFI XCFramework (Apple).',
+    sub: 'one crate · two targets',
+    desc: 'The shared Rust engine: approach-path geometry, WGS84 projection, MRMS preparation and render outputs, traffic merging, and the wire-format decoders. Built as an rlib (runtime) and WASM (web).',
     jump: 'core'
   },
   {
@@ -162,18 +162,6 @@ const NODES: SysNode[] = [
     sub: 'React Three Fiber · workers',
     desc: 'Browser client: Comlink-proxied workers run the WASM core off the main thread, and react-three-fiber renders terrain, approaches, airspace, traffic and weather.',
     jump: 'frontend'
-  },
-  {
-    id: 'native',
-    x: 908,
-    y: 352,
-    w: 196,
-    h: 104,
-    color: '#6dff9c',
-    title: 'iOS / macOS',
-    sub: 'SwiftUI · Metal · TCA',
-    desc: 'Native shell over the same engine: MetalKit renderer, Composable Architecture state, the bundled SQLite database read through GRDB, and direct runtime polling with FlatBuffers decoded through UniFFI.',
-    jump: 'native'
   }
 ];
 
@@ -181,15 +169,12 @@ const EDGES: SysEdge[] = [
   { from: 'src-faa', to: 'svc-pipeline', color: '#6ea8ff' },
   { from: 'src-faa', to: 'svc-next', color: '#6ea8ff' },
   { from: 'svc-pipeline', to: 'svc-next', color: '#6ea8ff' },
-  { from: 'svc-pipeline', to: 'native', color: '#6ea8ff' },
   { from: 'src-mrms', to: 'svc-runtime', color: '#ff2ea6' },
   { from: 'src-mrms', to: 'svc-next', color: '#ff2ea6' },
   { from: 'src-adsb', to: 'svc-runtime', color: '#ffb52e' },
   { from: 'svc-runtime', to: 'svc-next', color: '#ffb52e' },
   { from: 'svc-next', to: 'web', color: '#45e0c0' },
-  { from: 'svc-runtime', to: 'native', color: '#ffb52e' },
   { from: 'core', to: 'web', color: '#ffb52e' },
-  { from: 'core', to: 'native', color: '#ffb52e' },
   { from: 'core', to: 'svc-runtime', color: '#ffb52e' },
   { from: 'src-arcgis', to: 'web', color: '#6ea8ff' },
   { from: 'src-terrarium', to: 'web', color: '#6dff9c' },

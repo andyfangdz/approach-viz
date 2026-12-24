@@ -28,7 +28,6 @@
     "packages/approach-viz-core-wasm/**",
     "packages/approach-viz-server-wasm/**",
     "target/**",
-    "ios/**",
     "crates/**"
   ],
   "jsPlugins": [

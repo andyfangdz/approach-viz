@@ -24,7 +24,7 @@ const body = Space_Grotesk({
 export const metadata: Metadata = {
   title: 'ApproachViz — System Overview',
   description:
-    'Interactive architecture briefing: data pipeline, Rust runtime, shared core, and the web/native rendering stack behind ApproachViz.'
+    'Interactive architecture briefing: data pipeline, Rust runtime, shared core, and the web rendering stack behind ApproachViz.'
 };
 
 export default function OverviewPage() {

@@ -184,7 +184,7 @@ export interface TraconSceneData {
   videoMap: TraconVideoMapData;
 }
 
-/** Resolved once by build-db; consumed by both web and native clients. */
+/** Resolved once by build-db; consumed by the web client. */
 export interface ApproachReference {
   minimumsSummary: SceneData['minimumsSummary'];
   missedApproachClimbRequirement: SceneData['missedApproachClimbRequirement'];

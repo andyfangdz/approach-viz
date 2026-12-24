@@ -56,7 +56,7 @@ export const SECTIONS: Section[] = [
           },
           {
             kind: 'p',
-            text: 'Data moves on three schedules. **Build time:** FAA CIFP, an approach-reference release, pinned airspace GeoJSON and the FAA obstacle file are compiled into `approach-viz.sqlite`, with approach-reference matching done once here. **Request time:** the Next.js app serves the scene from SQLite and proxies plates, ProbSevere and the runtime; the iOS/macOS app bundles the same database. **Continuously:** the Rust runtime on OCI ingests NOAA MRMS and ADS-B Exchange feeds and serves compact FlatBuffers snapshots.'
+            text: 'Data moves on three schedules. **Build time:** FAA CIFP, an approach-reference release, pinned airspace GeoJSON and the FAA obstacle file are compiled into `approach-viz.sqlite`, with approach-reference matching done once here. **Request time:** the Next.js app serves the scene from SQLite and proxies plates, ProbSevere and the runtime. **Continuously:** the Rust runtime on OCI ingests NOAA MRMS and ADS-B Exchange feeds and serves compact FlatBuffers snapshots.'
           },
           {
             kind: 'p',
@@ -75,33 +75,27 @@ export const SECTIONS: Section[] = [
     tag: 'crates/approach-viz-core',
     accent: '#ffb52e',
     intro:
-      'One crate in the Cargo workspace holds the domain algorithms that more than one platform needs: approach geometry, MRMS preparation and traffic merging. Neither client has a TypeScript or Swift fallback for them, so if the web and the iPhone disagree about where an approach path sits, the bug is in one place. (Small projection helpers are duplicated in `coordinates.ts` for scene placement.)',
+      'One crate in the Cargo workspace holds the domain algorithms that the web client and the runtime share: approach geometry, MRMS preparation and traffic merging. The web client has no TypeScript fallback for them, so a wrong approach path has one place to look. (Small projection helpers are duplicated in `coordinates.ts` for scene placement.)',
     subs: [
       {
         id: 'core-targets',
         num: '2.1',
-        title: 'One crate, three targets',
+        title: 'One crate, two targets',
         blocks: [
           {
             kind: 'p',
-            text: 'The crate builds as `crate-type = ["cdylib", "rlib", "staticlib"]` with two feature flags. The plain **rlib** links into the runtime service. The `wasm` feature enables wasm-bindgen exports, built by `npm run build:wasm` (wasm-pack) into `packages/approach-viz-core-wasm/` and loaded lazily by web workers. The `ios` feature enables UniFFI 0.29 exports; `scripts/build-ios-bridge.sh` drives `tools/uniffi-bindgen-swift` to emit Swift bindings plus an XCFramework with iPhoneOS, arm64-simulator and universal macOS slices.'
+            text: 'The crate builds as `crate-type = ["cdylib", "rlib"]` with one feature flag. The plain **rlib** links into the runtime service. The `wasm` feature enables wasm-bindgen exports, built by `npm run build:wasm` (wasm-pack) into `packages/approach-viz-core-wasm/` and loaded lazily by web workers.'
           },
           {
             kind: 'list',
             items: [
               '**Web:** workers call `decode_and_prepare_mrms`, `WasmTrafficState` and the `approach_path_*` exports, one JS↔WASM crossing per operation.',
-              '**Apple:** Swift calls parallel UniFFI exports (`decode_and_prepare_mrms_volume`, `TrafficStateHandle`, `build_approach_path_geometry`…) that share the same internals but return native-shaped records such as `MrmsRenderVolume` and `ScenePoint`.',
               '**Runtime:** the service links the crate natively for wire encoding and shared math.'
             ]
           },
           {
             kind: 'files',
-            paths: [
-              'crates/approach-viz-core/src/lib.rs',
-              'crates/approach-viz-core/src/wasm.rs',
-              'crates/approach-viz-core/src/ios.rs',
-              'scripts/build-ios-bridge.sh'
-            ]
+            paths: ['crates/approach-viz-core/src/lib.rs', 'crates/approach-viz-core/src/wasm.rs']
           },
           {
             kind: 'note',
@@ -132,13 +126,13 @@ export const SECTIONS: Section[] = [
               ],
               [
                 '`mrms_render`',
-                'Render outputs from a prepared volume: the sparse raymarch texture (web), flat instanced-voxel columns (native), and the ground composite raster'
+                'Render outputs from a prepared volume: the sparse raymarch texture and the ground composite raster'
               ],
               [
                 '`traffic_merge`',
                 'AVTR zero-copy aircraft/history views, track merge/dedup, history compression, FNV-1a render hash for change detection'
               ],
-              ['`wasm` / `ios`', 'Feature-gated FFI surfaces for wasm-bindgen and UniFFI'],
+              ['`wasm`', 'Feature-gated wasm-bindgen surface'],
               ['`generated`', 'FlatBuffers codegen from `schemas/*.fbs`']
             ]
           }
@@ -231,7 +225,7 @@ export const SECTIONS: Section[] = [
         blocks: [
           {
             kind: 'p',
-            text: 'Prepare (`mrms_preprocess`) filters, curvature-corrects and declutters the decoded payload once; `mrms_render` then turns the prepared volume into what each renderer draws, so no client pairs index spaces itself. The web gets `build_volume_texture`: a sparse page table with one entry per 8³-texel page and a pool of apron-padded bricks, at full source resolution up to `MAX_VOLUME_BRICKS = 8192` and coarsened by whole footprints past that. Native gets `build_render_volume`: flat per-voxel columns (`center_*`, `size_*`, `dbz`, `phase_code`) for instanced boxes. Both carry altitude-guide extents, and `build_composite_surface` rasterizes the ground mosaic. Geometry stays in **unscaled** nautical miles; each client applies vertical exaggeration itself, so changing it never calls back into Rust.'
+            text: 'Prepare (`mrms_preprocess`) filters, curvature-corrects and declutters the decoded payload once; `mrms_render` then turns the prepared volume into what each renderer draws, so the client never pairs index spaces itself. The web gets `build_volume_texture`: a sparse page table with one entry per 8³-texel page and a pool of apron-padded bricks, at full source resolution up to `MAX_VOLUME_BRICKS = 8192` and coarsened by whole footprints past that. It carries altitude-guide extents, and `build_composite_surface` rasterizes the ground mosaic. Geometry stays in **unscaled** nautical miles; the client applies vertical exaggeration itself, so changing it never calls back into Rust.'
           },
           {
             kind: 'files',
@@ -249,7 +243,7 @@ export const SECTIONS: Section[] = [
         blocks: [
           {
             kind: 'p',
-            text: 'A stateful track map keyed by ICAO hex merges each poll, with a 20 s staleness grace period, history trimmed to the requested window, and compression that appends a point only after 0.03 NM of movement or 100 ft of altitude change. Building render tracks also computes an FNV-1a hash over the fields that affect drawing, so clients skip geometry rebuilds when nothing visible changed. The web worker holds this state as `WasmTrafficState`; Swift holds it as a UniFFI `TrafficStateHandle`.'
+            text: 'A stateful track map keyed by ICAO hex merges each poll, with a 20 s staleness grace period, history trimmed to the requested window, and compression that appends a point only after 0.03 NM of movement or 100 ft of altitude change. Building render tracks also computes an FNV-1a hash over the fields that affect drawing, so clients skip geometry rebuilds when nothing visible changed. The web worker holds this state as `WasmTrafficState`.'
           },
           {
             kind: 'files',
@@ -329,7 +323,7 @@ export const SECTIONS: Section[] = [
         blocks: [
           {
             kind: 'p',
-            text: '`npm run build-db` compiles everything into one read-only `approach-viz.sqlite`. It uses `journal_mode = DELETE`, so deploys ship a single file with no WAL sidecars. Approach-reference matching runs once here: `approach_options` stores each selectable procedure with its resolved minimums, plate and missed-climb metadata, and the matched VDA is written into the approach JSON. The file is traced into Vercel functions via `outputFileTracingIncludes` and copied into the iOS and macOS app bundles, so all three consumers read the same data.'
+            text: '`npm run build-db` compiles everything into one read-only `approach-viz.sqlite`. It uses `journal_mode = DELETE`, so deploys ship a single file with no WAL sidecars. Approach-reference matching runs once here: `approach_options` stores each selectable procedure with its resolved minimums, plate and missed-climb metadata, and the matched VDA is written into the approach JSON. The file is traced into Vercel functions via `outputFileTracingIncludes`, so the server reads the same data the build produced.'
           },
           {
             kind: 'table',
@@ -662,7 +656,7 @@ export const SECTIONS: Section[] = [
               '**Vertical profile:** the final descent uses the published VDA, written into the approach data at database build time, with TCH derived from the CIFP MAP altitude and touchdown elevation. It falls back to FAF→MAP interpolation when a runway-anchored glidepath would force a climb.',
               '**Missed approach:** starts at the MAP at the selected minimums (Cat A preferred) and climbs at 200 ft/NM, or steeper when the plate publishes a gradient; `CA` legs without a fix get climb stubs.',
               '**Holds:** generated in Rust as separate racetrack overlays (dashed prisms) with annotations.',
-              "**Inbound course for transitions:** `compose_approach_scene` appends the final approach's first course-carrying fix leg (the FAF or localizer leg) to transitions ending in `CI`/`VI` or `AF`/`RF`, so the engine knows the inbound course. That leg is used by the teardrop roll-out or DME-arc lead turn, not drawn as a separate segment. Web and native both call this export.",
+              "**Inbound course for transitions:** `compose_approach_scene` appends the final approach's first course-carrying fix leg (the FAF or localizer leg) to transitions ending in `CI`/`VI` or `AF`/`RF`, so the engine knows the inbound course. That leg is used by the teardrop roll-out or DME-arc lead turn, not drawn as a separate segment. The web worker calls this export.",
               '**Guides and labels:** vertical guide lines and turn-constraint labels come directly from the Rust `verticalLines` / `turnConstraintLabels` outputs; waypoints render as markers with stable decluttered labels.'
             ]
           },
@@ -904,68 +898,16 @@ export const SECTIONS: Section[] = [
 
   /* ================================================================ */
   {
-    id: 'native',
-    num: '05',
-    title: 'Native Apps',
-    tag: 'ios · macos · metal',
-    accent: '#6dff9c',
-    intro:
-      'The iOS and macOS apps are a second renderer over the same engine and data, not a port of the web client: SwiftUI and MetalKit on top, the same Rust core underneath, and the same SQLite database bundled inside.',
-    subs: [
-      {
-        id: 'native-shell',
-        num: '5.1',
-        title: 'SwiftUI + Metal shell',
-        blocks: [
-          {
-            kind: 'p',
-            text: 'A SwiftUI shell, with app state in a Composable Architecture reducer, hosts an `MTKView` Metal renderer split into engine, camera, types and text-atlas modules. Static geometry (terrain, airspace, runways, waypoints, approach paths) is cached in indexed buffers and rebuilt only when marked dirty; traffic and weather are dynamic layers that update without touching those caches. Labels render from a monochrome SDF text atlas with stable screen-space decluttering. The bundled database is read through GRDB, and Terrarium tiles load through Nuke with an LRU cap.'
-          },
-          {
-            kind: 'files',
-            paths: [
-              'ios/ApproachViz/App/AppFeature.swift',
-              'ios/ApproachViz/Scene/ApproachMetalRenderEngine.swift',
-              'docs/rendering-ios-native-mvp.md'
-            ]
-          }
-        ]
-      },
-      {
-        id: 'native-engine',
-        num: '5.2',
-        title: 'Shared engine via UniFFI',
-        blocks: [
-          {
-            kind: 'p',
-            text: 'The native app calls the same Rust code through UniFFI: approach altitudes and geometry (`ApproachPathGeometry.swift`), MRMS `decode_and_prepare_mrms_volume` with flat voxel columns and the cross-section, echo-top decoding, and the `TrafficStateHandle` merge state. The weather layer polls the runtime directly (AVMR v5 / AVET v3, every 120 s) and draws instanced voxels in base and glow passes, echo-top tiles, altitude guides and a slice panel. It does not yet have the raymarched volume, the surface mosaic or ProbSevere. The traffic layer polls AVTR binary every 5 s with history backfill, and keeps failed backfill hexes pending for retry. Option-only changes re-run the Rust prepare pass on the cached binary, as the web worker does.'
-          },
-          {
-            kind: 'files',
-            paths: [
-              'ios/ApproachViz/Scene/ApproachPathGeometry.swift',
-              'scripts/build-ios-bridge.sh',
-              'ios/project.yml'
-            ]
-          }
-        ]
-      }
-    ]
-  },
-
-  /* ================================================================ */
-  {
     id: 'quality',
-    num: '06',
+    num: '05',
     title: 'Quality & Validation',
     tag: 'gates',
     accent: '#9494b8',
-    intro:
-      'Contributors run the same checks CI runs. Native builds are not part of required CI but have their own scripts.',
+    intro: 'Contributors run the same checks CI runs.',
     subs: [
       {
         id: 'quality-gates',
-        num: '6.1',
+        num: '5.1',
         title: 'Gates & test surfaces',
         blocks: [
           {
@@ -975,8 +917,7 @@ export const SECTIONS: Section[] = [
               '**Rust:** `cargo check --workspace` and `cargo test --workspace`; regression tests sit next to the code they cover.',
               '**Plate visual check:** a scripted workflow (`.agents/skills/approach-plate-visual-check/`) fetches the FAA plate, dumps the engine geometry, and plots it beside or on top of the georeferenced chart using its GPTS/LPTS control points. Use it when approach-path rendering changes or a procedure looks wrong against the chart.',
               '**Runtime:** live integration tests (`test:integration:runtime`) plus profiling and stress-test scripts under `.agents/skills/`.',
-              '**Weather volume:** `test:smoke:volume` renders the real raymarch over a fixture in headless Chromium and fails on shader errors, budget coarsening or broken terrain occlusion.',
-              '**Native:** `test:ios` builds for testing and runs the snapshot and TestStore suites; `test:macos` does the same on macOS, and a manually dispatched GitHub workflow runs the macOS tests.'
+              '**Weather volume:** `test:smoke:volume` renders the real raymarch over a fixture in headless Chromium and fails on shader errors, budget coarsening or broken terrain occlusion.'
             ]
           },
           {

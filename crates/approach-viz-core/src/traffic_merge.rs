@@ -742,7 +742,7 @@ fn resolve_altitude(
 ///
 /// History points need owned `Vec`s for sort/dedup in merge; this reads the
 /// columns directly from FB accessors.
-#[cfg(any(feature = "wasm", feature = "ios", test))]
+#[cfg(any(feature = "wasm", test))]
 pub(crate) fn collect_fb_history(
     primary: &TrafficPayload<'_>,
     backfill: Option<&TrafficPayload<'_>>,
@@ -755,7 +755,7 @@ pub(crate) fn collect_fb_history(
     Ok(result)
 }
 
-#[cfg(any(feature = "wasm", feature = "ios", test))]
+#[cfg(any(feature = "wasm", test))]
 fn collect_fb_history_from_payload(
     payload: &TrafficPayload<'_>,
     out: &mut Vec<BackfillHistory>,
