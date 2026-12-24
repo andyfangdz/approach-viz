@@ -69,6 +69,21 @@ export function toggleDataBlock(
   return current === opposite ? undefined : opposite;
 }
 
+/**
+ * What a tap on a target does. Normally it toggles the block (see
+ * `toggleDataBlock`), but an automatic full block that crowding shortened
+ * or left off is pinned as a selected full block, so a tap always reveals
+ * the callsign.
+ */
+export function tapDataBlock(
+  automatic: DataBlockKind,
+  current: DataBlockOverride | undefined,
+  drawnInFull: boolean
+): DataBlockOverride | undefined {
+  if (automatic === 'full' && current === undefined && !drawnInFull) return 'full';
+  return toggleDataBlock(automatic, current);
+}
+
 /** The one line of a partial (`045 21`) or limited (`045`) data block. */
 export function shortDataBlockLine(fields: string, kind: 'partial' | 'limited'): string {
   return kind === 'partial' ? fields : fields.slice(0, 3);

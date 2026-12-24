@@ -158,15 +158,29 @@ export interface DataBlockToPlace {
   lines: 1 | 2;
   /** Direction index used last time, tried first so blocks do not hop. */
   previous: number | null;
+  /** A shorter form to fall back to when the block itself fits nowhere. */
+  fallback?: { chars: number; lines: 1 | 2 };
+  /** Always drawn (a block the user selected), overlapping if it must. */
+  keep?: boolean;
+}
+
+export interface PlacedDataBlock {
+  /** Index into `LEADER_DIRECTIONS`; remembered even when the block is not drawn. */
+  direction: number;
+  /** `0` the block as given, `1` its fallback, `null` not drawn (off screen or no clear spot). */
+  form: 0 | 1 | null;
 }
 
 /**
- * Leader direction per data block, as a controller sets them in STARS to
- * keep blocks apart: in the given order, each block takes its previous
- * direction if that is still clear, else the first clear direction, else
- * the one overlapping least. Clear means not over another target symbol or
- * a block already placed. `otherTargets` are on-screen targets without a
- * data block, kept clear too. Returns indexes into `LEADER_DIRECTIONS`.
+ * Leader direction and form per data block, as a controller sets them in
+ * STARS to keep blocks apart: in the given order, each block takes its
+ * previous direction if that is still clear, else the first clear
+ * direction. Clear means not over another target symbol, a reserved box, a
+ * block already placed, or the scope edge. A block with no clear direction
+ * tries its shorter `fallback` form, and if that fits nowhere either it is
+ * left off (the target symbol stays), so text never overprints. Only `keep`
+ * blocks are drawn regardless, in the direction that overlaps least.
+ * `otherTargets` are on-screen targets without a data block, kept clear too.
  */
 export function placeDataBlocks(
   blocks: readonly DataBlockToPlace[],
@@ -174,7 +188,7 @@ export function placeDataBlocks(
   layout = dataBlockLayout(),
   bounds?: ScreenBox,
   reserved: readonly ScreenBox[] = []
-): number[] {
+): PlacedDataBlock[] {
   const grid = new BoxGrid();
   for (const box of reserved) grid.insert(box);
   const targets = blocks.map((block) =>
@@ -182,9 +196,9 @@ export function placeDataBlocks(
   );
   for (const target of targets) if (target) grid.insert(target);
   for (const [x, y] of otherTargets) grid.insert(symbolBox(x, y, TARGET_SYMBOL_PX));
-  return blocks.map((block, index) => {
+  return blocks.map((block, index): PlacedDataBlock => {
     const own = targets[index];
-    if (!block.screen || !own) return block.previous ?? layout.preferred;
+    if (!block.screen || !own) return { direction: block.previous ?? layout.preferred, form: null };
     const [x, y] = block.screen;
     const order = LEADER_DIRECTIONS.map((_, index) => index);
     order.splice(layout.preferred, 1);
@@ -193,22 +207,38 @@ export function placeDataBlocks(
       order.splice(order.indexOf(block.previous), 1);
       order.unshift(block.previous);
     }
-    let best = order[0];
-    let bestBox = dataBlockBox(x, y, best, block.chars, block.lines, layout);
-    let bestCost = Number.POSITIVE_INFINITY;
-    for (const direction of order) {
-      const box = dataBlockBox(x, y, direction, block.chars, block.lines, layout);
-      // A block cut off at the scope edge is worse than a small overlap.
-      const clipped = bounds ? overlapArea(box, box) - overlapArea(box, bounds) : 0;
-      const boxCost = grid.overlapArea(box, own) + 4 * clipped;
-      if (boxCost < bestCost) {
-        best = direction;
-        bestBox = box;
-        bestCost = boxCost;
+    const leastOverlap = (chars: number, lines: 1 | 2) => {
+      let direction = order[0];
+      let box = dataBlockBox(x, y, direction, chars, lines, layout);
+      let cost = Number.POSITIVE_INFINITY;
+      for (const candidate of order) {
+        const candidateBox = dataBlockBox(x, y, candidate, chars, lines, layout);
+        // A block cut off at the scope edge is worse than a small overlap.
+        const clipped = bounds
+          ? overlapArea(candidateBox, candidateBox) - overlapArea(candidateBox, bounds)
+          : 0;
+        const candidateCost = grid.overlapArea(candidateBox, own) + 4 * clipped;
+        if (candidateCost < cost) {
+          direction = candidate;
+          box = candidateBox;
+          cost = candidateCost;
+        }
+        if (candidateCost === 0) break;
       }
-      if (boxCost === 0) break;
+      return { direction, box, cost };
+    };
+    const whole = leastOverlap(block.chars, block.lines);
+    if (whole.cost === 0 || block.keep) {
+      grid.insert(whole.box);
+      return { direction: whole.direction, form: 0 };
     }
-    grid.insert(bestBox);
-    return best;
+    if (block.fallback) {
+      const short = leastOverlap(block.fallback.chars, block.fallback.lines);
+      if (short.cost === 0) {
+        grid.insert(short.box);
+        return { direction: short.direction, form: 1 };
+      }
+    }
+    return { direction: block.previous ?? whole.direction, form: null };
   });
 }
