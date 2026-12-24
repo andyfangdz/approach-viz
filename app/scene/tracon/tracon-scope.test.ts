@@ -29,8 +29,14 @@ import {
   buildRangeRings,
   buildScopeVideoMap,
   mvaLabelText,
-  rangeRingRadii
+  rangeRingRadii,
+  scopeAirspaceSectors
 } from './scope-geometry';
+import {
+  buildAirspaceBuffers,
+  buildAirspaceOutlineEdges,
+  OUTLINE_POST_SPACING_NM
+} from '../airspace/airspace-geometry';
 import { buildScopeWxLevels, scopeWxLevel } from './scope-weather';
 import { traceShoreline } from './shoreline';
 import {
@@ -626,4 +632,91 @@ test('leader settings change the same endpoints and metrics used for declutterin
   const layout = dataBlockLayout(east);
   const [placed] = placeDataBlocks([{ ...block, previous: east }], [], layout, [0, 0, 110, 200]);
   assert.equal(layout.leaders[placed].side, -1);
+});
+
+function segmentsOf(edges: Float32Array) {
+  const segments: Array<{ a: number[]; b: number[] }> = [];
+  for (let i = 0; i < edges.length; i += 6) {
+    segments.push({ a: [...edges.subarray(i, i + 3)], b: [...edges.subarray(i + 3, i + 6)] });
+  }
+  return segments;
+}
+
+test('3D scope airspace outline: ceiling, floor, and corner posts only', () => {
+  // A 4 x 2 NM rectangle (closed ring) with 20 near-collinear points along
+  // its north side, as a curved or jagged boundary would have.
+  const ring: Array<{ x: number; z: number }> = [{ x: 0, z: 0 }];
+  for (let i = 1; i <= 20; i += 1) ring.push({ x: (4 * i) / 21, z: i % 2 === 0 ? 0 : 0.01 });
+  ring.push({ x: 4, z: 0 }, { x: 4, z: 2 }, { x: 0, z: 2 }, { x: 0, z: 0 });
+  const segments = segmentsOf(buildAirspaceOutlineEdges(ring, 1, 3, true));
+  const vertical = segments.filter((s) => s.a[0] === s.b[0] && s.a[2] === s.b[2]);
+  const horizontal = segments.filter((s) => s.a[1] === s.b[1]);
+  assert.equal(horizontal.length, 2 * 24);
+  assert.ok(horizontal.every((s) => s.a[1] === 1 || s.a[1] === 3));
+  // Only the four right-angle corners turn far enough, and corners closer
+  // than the post spacing (perimeter 12 NM) share one post.
+  assert.ok(vertical.length >= 2 && vertical.length <= 4);
+  for (const post of vertical) {
+    assert.deepEqual([post.a[1], post.b[1]], [1, 3]);
+    assert.ok([0, 4].includes(Math.round(post.a[0])) && [0, 2].includes(Math.round(post.a[2])));
+  }
+  const posts = vertical.map((s) => [s.a[0], s.a[2]]);
+  for (let i = 1; i < posts.length; i += 1) {
+    const gap = Math.abs(posts[i][0] - posts[i - 1][0]) + Math.abs(posts[i][1] - posts[i - 1][1]);
+    assert.ok(gap >= OUTLINE_POST_SPACING_NM);
+  }
+
+  const noFloor = segmentsOf(buildAirspaceOutlineEdges(ring, 1, 3, false));
+  assert.ok(noFloor.filter((s) => s.a[1] === s.b[1]).every((s) => s.a[1] === 3));
+});
+
+test('3D scope airspace outline replaces the per-facet walls of a curved shelf', () => {
+  // A Class B shelf ring: 72 points on a 10 NM circle.
+  const coordinates: [number, number][][] = [
+    Array.from({ length: 73 }, (_, i) => {
+      const angle = (2 * Math.PI * (i % 72)) / 72;
+      return [
+        -74 + ((10 / 60) * Math.sin(angle)) / Math.cos((40.7 * Math.PI) / 180),
+        40.7 + (10 / 60) * Math.cos(angle)
+      ];
+    })
+  ];
+  const feature = {
+    type: 'CLASS',
+    class: 'B',
+    name: 'NEW YORK',
+    lowerAlt: 3000,
+    upperAlt: 7000,
+    coordinates
+  };
+  const facets = buildAirspaceBuffers(feature, 40.7, -74, 20, 'facets');
+  const outline = buildAirspaceBuffers(feature, 40.7, -74, 20, 'outline');
+  assert.ok(facets && outline);
+  const verticalCount = (edges: Float32Array) =>
+    segmentsOf(edges).filter((s) => s.a[1] !== s.b[1]).length;
+  assert.ok(verticalCount(facets.edgePositions) >= 70);
+  assert.equal(verticalCount(outline.edgePositions), 0);
+  // Same triangles either way; only the edges change.
+  assert.deepEqual(outline.positions, facets.positions);
+});
+
+test('3D scope airspace follows the CLASS B and CLS C/D maps and BRITE B', () => {
+  const sector = (cls: string): AirspaceFeature => ({
+    type: 'CLASS',
+    class: cls,
+    name: cls,
+    lowerAlt: 0,
+    upperAlt: 1000,
+    coordinates: []
+  });
+  const airspace = [sector('B'), sector('C'), sector('D')];
+  const classes = (list: AirspaceFeature[]) => list.map((f) => f.class);
+  assert.deepEqual(classes(scopeAirspaceSectors(airspace, { classB: true, classCD: false }, 25)), [
+    'B'
+  ]);
+  assert.deepEqual(classes(scopeAirspaceSectors(airspace, { classB: false, classCD: true }, 25)), [
+    'C',
+    'D'
+  ]);
+  assert.deepEqual(scopeAirspaceSectors(airspace, { classB: true, classCD: true }, 0), []);
 });

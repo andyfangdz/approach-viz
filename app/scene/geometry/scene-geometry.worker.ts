@@ -2,6 +2,7 @@ import * as Comlink from 'comlink';
 import {
   buildAirspaceBuffers,
   type AirspaceBuffers,
+  type AirspaceEdgeStyle,
   type AirspaceFeature
 } from '../airspace/airspace-geometry';
 import {
@@ -182,10 +183,11 @@ export class SceneGeometryWorkerApi {
     features: AirspaceFeature[],
     refLat: number,
     refLon: number,
-    airportElevationFeet: number
+    airportElevationFeet: number,
+    edgeStyle: AirspaceEdgeStyle
   ): Array<AirspaceBuffers | null> {
     const results = features.map((feature) =>
-      buildAirspaceBuffers(feature, refLat, refLon, airportElevationFeet)
+      buildAirspaceBuffers(feature, refLat, refLon, airportElevationFeet, edgeStyle)
     );
     const buffers: ArrayBufferView[] = [];
     for (const result of results) {

@@ -1,5 +1,9 @@
 import { ComlinkedWorkerClient } from '../shared/comlinked-worker-client';
-import type { AirspaceBuffers, AirspaceFeature } from '../airspace/airspace-geometry';
+import type {
+  AirspaceBuffers,
+  AirspaceEdgeStyle,
+  AirspaceFeature
+} from '../airspace/airspace-geometry';
 import type { GroundHeightfieldGrid } from '../nexrad/nexrad-ground';
 import type { MosaicDrapeMesh, MosaicDrapeParams } from '../nexrad/nexrad-drape';
 import type { TerrainMeshBuffers } from '../terrain/terrain-mesh';
@@ -52,10 +56,11 @@ class SceneGeometryWorkerClient extends ComlinkedWorkerClient<SceneGeometryWorke
     features: AirspaceFeature[],
     refLat: number,
     refLon: number,
-    airportElevationFeet: number
+    airportElevationFeet: number,
+    edgeStyle: AirspaceEdgeStyle
   ) {
     return this.withTimeout(() =>
-      this.proxy.buildAirspace(features, refLat, refLon, airportElevationFeet)
+      this.proxy.buildAirspace(features, refLat, refLon, airportElevationFeet, edgeStyle)
     );
   }
 
@@ -125,10 +130,11 @@ export function buildAirspaceBuffersWithWorker(
   features: AirspaceFeature[],
   refLat: number,
   refLon: number,
-  airportElevationFeet: number
+  airportElevationFeet: number,
+  edgeStyle: AirspaceEdgeStyle
 ): Promise<Array<AirspaceBuffers | null>> {
   return withClient('Airspace geometry worker', (client) =>
-    client.buildAirspace(features, refLat, refLon, airportElevationFeet)
+    client.buildAirspace(features, refLat, refLon, airportElevationFeet, edgeStyle)
   );
 }
 

@@ -1,11 +1,16 @@
 /**
  * 3D Airspace volume visualization
- * Renders translucent Class B/C/D airspace boundaries
+ * Renders translucent Class B/C/D airspace boundaries, or (TRACON scope) only
+ * their shelf outlines in a video-map gray.
  */
 
 import { memo, useEffect, useState } from 'react';
 import * as THREE from 'three';
-import type { AirspaceBuffers, AirspaceFeature } from './airspace/airspace-geometry';
+import type {
+  AirspaceBuffers,
+  AirspaceEdgeStyle,
+  AirspaceFeature
+} from './airspace/airspace-geometry';
 import { buildAirspaceBuffersWithWorker } from './geometry/scene-geometry-client';
 
 const COLORS = {
@@ -20,8 +25,12 @@ interface AirspaceVolumesProps {
   refLon: number;
   verticalScale: number;
   airportElevationFeet: number;
-  /** `outline`: sector edges only, as on a radar video map. */
+  /**
+   * `outline`: each sector's floor and ceiling outline and its corner edges,
+   * with no walls, drawn in `outlineColor` (a STARS video-map gray).
+   */
   presentation?: 'volume' | 'outline';
+  outlineColor?: string;
 }
 
 interface AirspaceMesh {
@@ -56,8 +65,10 @@ export const AirspaceVolumes = memo(function AirspaceVolumes({
   refLon,
   verticalScale,
   airportElevationFeet,
-  presentation = 'volume'
+  presentation = 'volume',
+  outlineColor
 }: AirspaceVolumesProps) {
+  const edgeStyle: AirspaceEdgeStyle = presentation === 'outline' ? 'outline' : 'facets';
   // Sectors are built in the scene-geometry worker for one set of inputs and
   // drawn only while those inputs are current: after an airport change the
   // old sectors sit in the old reference frame, so they are hidden rather
@@ -67,14 +78,15 @@ export const AirspaceVolumes = memo(function AirspaceVolumes({
     refLat: number;
     refLon: number;
     airportElevationFeet: number;
+    edgeStyle: AirspaceEdgeStyle;
     meshes: Array<AirspaceMesh | null>;
   } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const drawable = features.filter((feature) => feature.class in COLORS);
-    const inputs = { features, refLat, refLon, airportElevationFeet };
-    buildAirspaceBuffersWithWorker(drawable, refLat, refLon, airportElevationFeet).then(
+    const inputs = { features, refLat, refLon, airportElevationFeet, edgeStyle };
+    buildAirspaceBuffersWithWorker(drawable, refLat, refLon, airportElevationFeet, edgeStyle).then(
       (results) => {
         if (cancelled) return;
         setBuilt({
@@ -93,7 +105,7 @@ export const AirspaceVolumes = memo(function AirspaceVolumes({
     return () => {
       cancelled = true;
     };
-  }, [features, refLat, refLon, airportElevationFeet]);
+  }, [features, refLat, refLon, airportElevationFeet, edgeStyle]);
 
   useEffect(
     () => () => {
@@ -110,7 +122,8 @@ export const AirspaceVolumes = memo(function AirspaceVolumes({
     built.features === features &&
     built.refLat === refLat &&
     built.refLon === refLon &&
-    built.airportElevationFeet === airportElevationFeet
+    built.airportElevationFeet === airportElevationFeet &&
+    built.edgeStyle === edgeStyle
       ? built.meshes
       : [];
 
@@ -131,11 +144,11 @@ export const AirspaceVolumes = memo(function AirspaceVolumes({
               </mesh>
             )}
             <lineSegments geometry={mesh.edgesGeometry}>
-              <lineBasicMaterial
-                color={mesh.color}
-                transparent
-                opacity={presentation === 'volume' ? 0.4 : 0.55}
-              />
+              {presentation === 'volume' ? (
+                <lineBasicMaterial color={mesh.color} transparent opacity={0.4} />
+              ) : (
+                <lineBasicMaterial color={outlineColor ?? mesh.color} />
+              )}
             </lineSegments>
           </group>
         ) : null

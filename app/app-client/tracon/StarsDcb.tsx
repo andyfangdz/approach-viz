@@ -206,9 +206,6 @@ export function StarsDcb({
     if ((key === 'classB' || key === 'classCD') && !airspaceLayerVisible) {
       return 'Turn on the airspace layer to show airspace maps';
     }
-    if ((key === 'classB' || key === 'classCD') && !is2d) {
-      return 'The 3D view shows airspace as volumes';
-    }
     return null;
   };
 
