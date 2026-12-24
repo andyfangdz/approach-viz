@@ -48,7 +48,7 @@ export const SECTIONS: Section[] = [
           {
             kind: 'stats',
             items: [
-              { v: '1 → 3', k: 'Rust core → rlib / WASM / XCFramework' },
+              { v: '1 → 2', k: 'Rust core → rlib / WASM' },
               { v: '5', k: 'web workers, no synchronous fallback' },
               { v: '3', k: 'FlatBuffers wire formats (AVMR/AVET/AVTR)' },
               { v: '33', k: 'MRMS reflectivity levels ingested' }
