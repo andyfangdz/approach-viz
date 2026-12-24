@@ -128,20 +128,105 @@ function stripBottomEdgeSegments(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(keptPositions, 3));
 }
 
+/**
+ * `facets`: every edge between faces more than 1 degree apart, so each facet
+ * of a curved wall gets a vertical line. `outline`: floor and ceiling outlines
+ * plus sparse corner posts (see `buildAirspaceOutlineEdges`).
+ */
+export type AirspaceEdgeStyle = 'facets' | 'outline';
+
+/** Turn at a vertex (degrees) that counts as a corner for an outline post. */
+export const OUTLINE_CORNER_TURN_DEG = 30;
+/** Minimum spacing along the boundary between outline corner posts. */
+export const OUTLINE_POST_SPACING_NM = 3;
+
+/**
+ * Line segments (6 floats each) outlining one extruded sector in the local
+ * frame: its ceiling, its floor when `drawFloor`, and vertical posts only at
+ * corners turning at least `OUTLINE_CORNER_TURN_DEG`, at least
+ * `OUTLINE_POST_SPACING_NM` apart along the boundary. Jagged boundaries (a
+ * river corridor, a coastline) would otherwise read as a striped wall.
+ */
+export function buildAirspaceOutlineEdges(
+  ring: ReadonlyArray<{ x: number; z: number }>,
+  lowerY: number,
+  upperY: number,
+  drawFloor: boolean
+): Float32Array {
+  const points = ring.slice();
+  const last = points[points.length - 1];
+  if (points.length > 1 && last.x === points[0].x && last.z === points[0].z) points.pop();
+  const count = points.length;
+  if (count < 2) return new Float32Array(0);
+
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % count];
+    out.push(a.x, upperY, a.z, b.x, upperY, b.z);
+    if (drawFloor) out.push(a.x, lowerY, a.z, b.x, lowerY, b.z);
+  }
+
+  const turnDeg = (i: number) => {
+    const prev = points[(i - 1 + count) % count];
+    const here = points[i];
+    const next = points[(i + 1) % count];
+    const inAngle = Math.atan2(here.z - prev.z, here.x - prev.x);
+    const outAngle = Math.atan2(next.z - here.z, next.x - here.x);
+    let turn = Math.abs(outAngle - inAngle);
+    if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    return (turn * 180) / Math.PI;
+  };
+  const corners: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (turnDeg(i) >= OUTLINE_CORNER_TURN_DEG) corners.push(i);
+  }
+  // Distance along the boundary from vertex 0 to each vertex.
+  const along = new Float64Array(count + 1);
+  for (let i = 0; i < count; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % count];
+    along[i + 1] = along[i] + Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const perimeter = along[count];
+  let lastPost = Number.NEGATIVE_INFINITY;
+  const firstPost = corners.length > 0 ? along[corners[0]] : 0;
+  for (const i of corners) {
+    const distance = along[i];
+    if (distance - lastPost < OUTLINE_POST_SPACING_NM) continue;
+    // Closing gap back to the first post, going around the ring.
+    if (
+      lastPost > Number.NEGATIVE_INFINITY &&
+      perimeter - distance + firstPost < OUTLINE_POST_SPACING_NM
+    ) {
+      continue;
+    }
+    const p = points[i];
+    out.push(p.x, lowerY, p.z, p.x, upperY, p.z);
+    lastPost = distance;
+  }
+  return new Float32Array(out);
+}
+
 export function buildAirspaceBuffers(
   feature: AirspaceFeature,
   refLat: number,
   refLon: number,
-  airportElevationFeet: number
+  airportElevationFeet: number,
+  edgeStyle: AirspaceEdgeStyle = 'facets'
 ): AirspaceBuffers | null {
   const meshes: THREE.BufferGeometry[] = [];
+  let firstOutline: { ring: { x: number; z: number }[]; lowerY: number; upperY: number } | null =
+    null;
 
   for (const ring of feature.coordinates) {
     const planOutline = new THREE['Shape']();
+    const localRing: { x: number; z: number }[] = [];
 
     for (let i = 0; i < ring.length; i++) {
       const [lon, lat] = ring[i];
       const pos = latLonToLocal(lat, lon, refLat, refLon);
+      localRing.push(pos);
 
       // With rotateX(-PI/2): localY → -worldZ
       // So outline Y = -pos.z → worldZ = pos.z
@@ -159,6 +244,7 @@ export function buildAirspaceBuffers(
     const height = upperY - lowerY;
 
     if (height <= 0) continue;
+    firstOutline ??= { ring: localRing, lowerY, upperY };
 
     const extrudeSettings = {
       depth: height,
@@ -185,22 +271,33 @@ export function buildAirspaceBuffers(
   const firstRing = meshes[0];
   const mergedGeo = firstRing.getIndex() ? firstRing.toNonIndexed() : firstRing;
 
-  const edgesGeometry = new THREE.EdgesGeometry(mergedGeo);
-  if (shouldHideBottomCap(feature.lowerAlt)) {
-    stripBottomEdgeSegments(
-      edgesGeometry,
-      altToBaseY(resolveLowerAltitudeFeet(feature.lowerAlt, airportElevationFeet)),
-      Math.max(altToBaseY(1), 1e-6)
+  let edgePositions: Float32Array;
+  if (edgeStyle === 'outline' && firstOutline) {
+    edgePositions = buildAirspaceOutlineEdges(
+      firstOutline.ring,
+      firstOutline.lowerY,
+      firstOutline.upperY,
+      !shouldHideBottomCap(feature.lowerAlt)
     );
+  } else {
+    const edgesGeometry = new THREE.EdgesGeometry(mergedGeo);
+    if (shouldHideBottomCap(feature.lowerAlt)) {
+      stripBottomEdgeSegments(
+        edgesGeometry,
+        altToBaseY(resolveLowerAltitudeFeet(feature.lowerAlt, airportElevationFeet)),
+        Math.max(altToBaseY(1), 1e-6)
+      );
+    }
+    edgePositions = float32AttributeArray(edgesGeometry, 'position');
+    edgesGeometry.dispose();
   }
 
   const buffers: AirspaceBuffers = {
     positions: float32AttributeArray(mergedGeo, 'position'),
     normals: float32AttributeArray(mergedGeo, 'normal'),
     uvs: float32AttributeArray(mergedGeo, 'uv'),
-    edgePositions: float32AttributeArray(edgesGeometry, 'position')
+    edgePositions
   };
   mergedGeo.dispose();
-  edgesGeometry.dispose();
   return buffers;
 }
