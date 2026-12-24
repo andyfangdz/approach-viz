@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type SetStateAction } from 'react';
+import { useEffect, useState, type SetStateAction } from 'react';
 import { DEFAULT_OPTIONS, restoreOptions, type OptionsState } from '../options-state';
 
 const OPTIONS_STORAGE_KEY = 'approach-viz:options:v1';
@@ -30,18 +30,18 @@ export function usePersistedOptions() {
     }
   }, [hydrated, options]);
 
-  const updateOption = useCallback(
-    <K extends keyof OptionsState>(key: K, value: SetStateAction<OptionsState[K]>) => {
-      setOptions((current) => ({
-        ...current,
-        [key]: value instanceof Function ? value(current[key]) : value
-      }));
-    },
-    []
-  );
-  const setLayerEnabled = useCallback((id: keyof OptionsState['layers'], enabled: boolean) => {
+  const updateOption = <K extends keyof OptionsState>(
+    key: K,
+    value: SetStateAction<OptionsState[K]>
+  ) => {
+    setOptions((current) => ({
+      ...current,
+      [key]: value instanceof Function ? value(current[key]) : value
+    }));
+  };
+  const setLayerEnabled = (id: keyof OptionsState['layers'], enabled: boolean) => {
     setOptions((current) => ({ ...current, layers: { ...current.layers, [id]: enabled } }));
-  }, []);
+  };
 
   return { ...options, updateOption, setLayerEnabled };
 }

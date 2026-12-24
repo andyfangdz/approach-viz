@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { SceneLabels, type SceneLabel } from '../labels/SceneLabels';
 import { WAYPOINT_LABEL_STYLE } from '../labels/label-styles';
 import { COLORS } from './constants';
@@ -36,10 +35,7 @@ export function WaypointMarker({
   /** Off when a parent batches every waypoint label into one {@link WaypointLabels}. */
   showLabel?: boolean;
 }) {
-  const labels = useMemo(
-    () => (showLabel ? [waypointLabel([0, 0, 0], name, altitudeLabel)] : []),
-    [showLabel, name, altitudeLabel]
-  );
+  const labels = showLabel ? [waypointLabel([0, 0, 0], name, altitudeLabel)] : [];
 
   return (
     <group position={position}>

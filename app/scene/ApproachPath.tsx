@@ -144,12 +144,15 @@ export const ApproachPath = memo(function ApproachPath({
     compositionKey
   ]);
 
-  const uniqueWaypoints = useMemo(
-    () => collectUniqueWaypoints(allLegs, waypoints, resolvedAltitudes, refLat, refLon),
-    [allLegs, waypoints, resolvedAltitudes, refLat, refLon]
+  const uniqueWaypoints = collectUniqueWaypoints(
+    allLegs,
+    waypoints,
+    resolvedAltitudes,
+    refLat,
+    refLon
   );
 
-  const holdLegs = useMemo(() => allLegs.filter((leg) => isHoldLeg(leg)), [allLegs]);
+  const holdLegs = allLegs.filter((leg) => isHoldLeg(leg));
 
   const holdAltitudes = useMemo(() => {
     const altitudes = new Map<ApproachLeg, number>();

@@ -124,10 +124,7 @@ export function HoldPattern({
     ];
   }, [center, heading, holdDistance, turnDirection, altitude, verticalScale]);
 
-  const labels = useMemo(
-    () => [{ text: holdLabel, position: labelPosition, style: holdLabelStyle(color) }],
-    [holdLabel, labelPosition, color]
-  );
+  const labels = [{ text: holdLabel, position: labelPosition, style: holdLabelStyle(color) }];
 
   if (!center || !geometry || geometry.points.length === 0) return null;
   const { points, protectedArea } = geometry;

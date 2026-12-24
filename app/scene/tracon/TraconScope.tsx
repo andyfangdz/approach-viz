@@ -162,10 +162,7 @@ function MapSymbols({
   labelsShown: readonly boolean[] | undefined;
   visible: boolean;
 }) {
-  const labels = useMemo(
-    () => sceneLabels(symbols.labels, labelStyle, labelsShown),
-    [symbols, labelStyle, labelsShown]
-  );
+  const labels = sceneLabels(symbols.labels, labelStyle, labelsShown);
   if (!visible || symbols.labels.length === 0) return null;
   return (
     <>
@@ -191,7 +188,7 @@ function AreaLabels({
   shown: readonly boolean[] | undefined;
   visible: boolean;
 }) {
-  const sceneLabelList = useMemo(() => sceneLabels(labels, style, shown), [labels, style, shown]);
+  const sceneLabelList = sceneLabels(labels, style, shown);
   if (!visible || labels.length === 0) return null;
   return <SceneLabels labels={sceneLabelList} sizing={AREA_LABEL_SIZING} />;
 }
@@ -211,7 +208,7 @@ function MapLines({
   color: string;
   visible: boolean;
 }) {
-  const geometry = useMemo(() => segmentsGeometry(segments), [segments]);
+  const geometry = segmentsGeometry(segments);
   useEffect(() => () => geometry.dispose(), [geometry]);
   if (!visible || segments.length === 0) return null;
   return (
@@ -257,8 +254,8 @@ export function TraconScope({
 }) {
   const invalidate = useThree((state) => state.invalidate);
   const { brightness, ringSpacingNm, ringCenter, placingRings } = settings;
-  const primary = useMemo(() => mapPalette(brightness.mapA), [brightness.mapA]);
-  const secondary = useMemo(() => mapPalette(brightness.mapB), [brightness.mapB]);
+  const primary = mapPalette(brightness.mapA);
+  const secondary = mapPalette(brightness.mapB);
   const maps = useMemo(() => {
     const visible = settings.maps;
     if (brightness.mapA && brightness.mapB) return visible;
@@ -281,14 +278,8 @@ export function TraconScope({
     };
   }, [settings.maps, brightness.mapA, brightness.mapB]);
   const y = floorY + MAP_OFFSET_NM;
-  const videoMap = useMemo(
-    () => buildScopeVideoMap(videoMapData, airspace, centerLat, centerLon, y),
-    [videoMapData, airspace, centerLat, centerLon, y]
-  );
-  const rings = useMemo(
-    () => buildRangeRings(ringSpacingNm, ringMaxRadiusNm, y),
-    [ringSpacingNm, ringMaxRadiusNm, y]
-  );
+  const videoMap = buildScopeVideoMap(videoMapData, airspace, centerLat, centerLon, y);
+  const rings = buildRangeRings(ringSpacingNm, ringMaxRadiusNm, y);
 
   const ringGroup = useRef<THREE.Group>(null);
   useFrame(({ camera }) => {
