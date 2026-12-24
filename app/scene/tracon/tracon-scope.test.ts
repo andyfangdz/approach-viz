@@ -15,6 +15,7 @@ import {
   formatDataBlock,
   shortDataBlockLine,
   TARGET_IDENTITY,
+  tapDataBlock,
   toggleDataBlock
 } from './data-block';
 import {
@@ -773,4 +774,15 @@ test('3D scope airspace follows the CLASS B and CLS C/D maps and BRITE B', () =>
     'D'
   ]);
   assert.deepEqual(scopeAirspaceSectors(airspace, { classB: true, classCD: true }, 0), []);
+});
+
+test('a tap reveals an automatic full block that crowding shortened or left off', () => {
+  // Drawn in full: the tap collapses it as before.
+  assert.equal(tapDataBlock('full', undefined, true), 'compact');
+  // Shortened or hidden: the tap pins it as a selected full block, which is always drawn.
+  assert.equal(tapDataBlock('full', undefined, false), 'full');
+  assert.equal(tapDataBlock('full', 'full', true), 'compact');
+  assert.equal(tapDataBlock('full', 'compact', false), undefined);
+  // Partial and limited blocks still open to full on the first tap.
+  assert.equal(tapDataBlock('partial', undefined, false), 'full');
 });

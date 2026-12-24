@@ -16,7 +16,7 @@ import { SCOPE_COLORS, SCOPE_HISTORY_SHADES, scopeGreen } from './scope-colors';
 import {
   dataBlockKind,
   shortDataBlockLine,
-  toggleDataBlock,
+  tapDataBlock,
   type DataBlockOverride
 } from './data-block';
 import {
@@ -274,37 +274,6 @@ export function TraconTargets({
   );
   const groupRef = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
-  useScopeTap(!placingRings, (x, y, width, height) => {
-    const group = groupRef.current;
-    if (!group) return;
-    const index = pickTarget(
-      renderBuffers.targetPositions,
-      group.matrixWorld,
-      camera,
-      width,
-      height,
-      x,
-      y
-    );
-    const hex = index >= 0 ? renderBuffers.targetHexes[index] : undefined;
-    if (!hex) return;
-    const automatic = dataBlockKind(
-      renderBuffers.targetIdentity[index],
-      renderBuffers.targetAltitudeFeet[index],
-      undefined,
-      filter
-    );
-    setBlockOverrides((current) => {
-      // Drop choices for aircraft no longer on the scope so the map stays small.
-      const present = new Set(renderBuffers.targetHexes);
-      const next = new Map([...current].filter(([key]) => present.has(key)));
-      const override = toggleDataBlock(automatic, current.get(hex));
-      if (override) next.set(hex, override);
-      else next.delete(hex);
-      return next;
-    });
-  });
-
   const { symbols, blocks } = useMemo(() => {
     const symbolStyle = { ...POSITION_SYMBOL_LABEL_STYLE, fontSizePx: 13 + characterSize.position };
     const symbolLabels: SceneLabel[] = [];
@@ -395,6 +364,7 @@ export function TraconTargets({
       color: scopeGreen(brightness.limited)
     };
     const lineLabels: SceneLabel[] = [];
+    const drawnInFull = new Set<string>();
     const leaders = LEADER_DIRECTIONS.map((): number[] => []);
     const current = placements.length === blocks.length;
     blocks.forEach((block, index) => {
@@ -404,6 +374,7 @@ export function TraconTargets({
         : { direction: layout.preferred, form: 0 };
       if (form === null) return;
       const lines = form === 1 && block.fallbackLines ? block.fallbackLines : block.lines;
+      if (block.full && lines === block.lines) drawnInFull.add(block.hex);
       leaders[direction].push(...block.position);
       const anchor = layout.leaders[direction];
       const style = block.full ? fullStyle : shortStyle;
@@ -420,8 +391,44 @@ export function TraconTargets({
         });
       });
     });
-    return { lineLabels, leaders: leaders.map((list) => new Float32Array(list)) };
+    return {
+      lineLabels,
+      leaders: leaders.map((list) => new Float32Array(list)),
+      drawnInFull
+    };
   }, [blocks, placements, layout, brightness.full, brightness.limited]);
+
+  // After placement, so a tap can tell whether a full block was shortened or left off.
+  useScopeTap(!placingRings, (x, y, width, height) => {
+    const group = groupRef.current;
+    if (!group) return;
+    const index = pickTarget(
+      renderBuffers.targetPositions,
+      group.matrixWorld,
+      camera,
+      width,
+      height,
+      x,
+      y
+    );
+    const hex = index >= 0 ? renderBuffers.targetHexes[index] : undefined;
+    if (!hex) return;
+    const automatic = dataBlockKind(
+      renderBuffers.targetIdentity[index],
+      renderBuffers.targetAltitudeFeet[index],
+      undefined,
+      filter
+    );
+    setBlockOverrides((current) => {
+      // Drop choices for aircraft no longer on the scope so the map stays small.
+      const present = new Set(renderBuffers.targetHexes);
+      const next = new Map([...current].filter(([key]) => present.has(key)));
+      const override = tapDataBlock(automatic, current.get(hex), placedBlocks.drawnInFull.has(hex));
+      if (override) next.set(hex, override);
+      else next.delete(hex);
+      return next;
+    });
+  });
 
   return (
     <group ref={groupRef}>
