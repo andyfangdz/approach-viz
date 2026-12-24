@@ -22,6 +22,7 @@ import {
   declutterBoxes,
   LEADER_DIRECTIONS,
   placeDataBlocks,
+  type PlacedDataBlock,
   symbolLabelBox
 } from './label-declutter';
 import {
@@ -32,7 +33,7 @@ import {
   rangeRingRadii
 } from './scope-geometry';
 import { buildScopeWxLevels, scopeWxLevel } from './scope-weather';
-import { traceShoreline } from './shoreline';
+import { fillInlandDepressions, traceShoreline } from './shoreline';
 import {
   buildTrafficScopeBuffers,
   SCOPE_MAX_HISTORY_DOTS,
@@ -394,6 +395,31 @@ test('shoreline traces the 0 m contour and skips missing tiles', () => {
   assert.equal(traceShoreline(source, refLat, refLon, 0, 1).length, 0);
 });
 
+test('inland land below sea level is not traced as a coast', () => {
+  // 5x5 land (+10 m) with a -60 m basin in the middle, like the Imperial Valley.
+  const grid = (center: number, edge = 10) => {
+    const values = new Float32Array(25).fill(edge);
+    values[12] = center;
+    return values;
+  };
+  const basin = grid(-60);
+  fillInlandDepressions(basin, 5, 5);
+  assert.ok(basin[12] > 0, 'a shallow land-locked basin is filled in');
+  const deep = grid(-150);
+  fillInlandDepressions(deep, 5, 5);
+  assert.equal(deep[12], -150, 'open water deeper than any inland depression stays sea');
+  // Water reaching the raster edge, or a missing tile, may be open sea beyond it.
+  const bay = grid(-5);
+  bay[13] = -5;
+  bay[14] = -5;
+  fillInlandDepressions(bay, 5, 5);
+  assert.deepEqual([bay[12], bay[13], bay[14]], [-5, -5, -5]);
+  const besideGap = grid(-5);
+  besideGap[13] = Number.NaN;
+  fillInlandDepressions(besideGap, 5, 5);
+  assert.equal(besideGap[12], -5);
+});
+
 test('buildTrafficScopeBuffers builds airborne data blocks, history dots, PTLs, and stalks', () => {
   const present = TRAFFIC_FLAG_IS_CURRENTLY_PRESENT;
   const trail: number[] = [];
@@ -505,7 +531,8 @@ test('placeDataBlocks turns a leader away from a block it would overprint', () =
     lines: 1 as const,
     previous
   });
-  const keypad = (directions: number[]) => directions.map((d) => LEADER_DIRECTIONS[d].keypad);
+  const keypad = (placed: PlacedDataBlock[]) =>
+    placed.map(({ direction }) => LEADER_DIRECTIONS[direction].keypad);
   // Two targets far apart keep the default up-right leader.
   assert.deepEqual(keypad(placeDataBlocks([block(100, 100), block(400, 400)])), [9, 9]);
   // Stacked 8 px apart: the second block moves off the first.
@@ -515,7 +542,32 @@ test('placeDataBlocks turns a leader away from a block it would overprint', () =
   // A clear previous direction is kept instead of snapping back to 9.
   assert.deepEqual(keypad(placeDataBlocks([block(100, 100, 1)])), [3]);
   // Off-screen targets keep their previous direction.
-  assert.deepEqual(placeDataBlocks([{ screen: null, chars: 3, lines: 1, previous: 4 }]), [4]);
+  assert.deepEqual(placeDataBlocks([{ screen: null, chars: 3, lines: 1, previous: 4 }]), [
+    { direction: 4, form: null }
+  ]);
+});
+
+test('placeDataBlocks shortens, then leaves off, a block with no clear spot', () => {
+  // A ring of other targets close around the first one leaves no room for a
+  // two-line block in any direction, but a one-line block still fits up-right.
+  const full = { screen: [100, 100] as const, chars: 7, lines: 2 as const, previous: null };
+  const crowd: [number, number][] = [
+    [100, 70],
+    [100, 130],
+    [60, 100],
+    [140, 100],
+    [130, 128],
+    [70, 72],
+    [70, 128]
+  ];
+  assert.deepEqual(
+    placeDataBlocks([full], crowd).map(({ form }) => form),
+    [null]
+  );
+  const withFallback = { ...full, fallback: { chars: 6, lines: 1 as const } };
+  assert.deepEqual(placeDataBlocks([withFallback], crowd), [{ direction: 0, form: 1 }]);
+  // Selected blocks are always drawn, in the direction that overlaps least.
+  assert.equal(placeDataBlocks([{ ...full, keep: true }], crowd)[0].form, 0);
 });
 
 test('scopeRenderHash changes with HISTORY and PTL, not only with the tracks', () => {
@@ -535,9 +587,9 @@ test('scopeRenderHash changes with HISTORY and PTL, not only with the tracks', (
 test('placeDataBlocks keeps text off targets that have no data block', () => {
   const block = { screen: [100, 100] as const, chars: 6, lines: 1 as const, previous: null };
   // A filtered target where the default (up-right) block would go.
-  const [direction] = placeDataBlocks([block], [[130, 81]]);
+  const [{ direction }] = placeDataBlocks([block], [[130, 81]]);
   assert.notEqual(LEADER_DIRECTIONS[direction].keypad, 9);
-  assert.deepEqual(placeDataBlocks([block]), [0]);
+  assert.deepEqual(placeDataBlocks([block]), [{ direction: 0, form: 0 }]);
 });
 
 test('the AVTR fixture shows a callsign for 0123 and compact blocks for 1200 and missing codes', () => {
@@ -607,7 +659,7 @@ test('leader settings change the same endpoints and metrics used for declutterin
   for (const [preferred, dir] of LEADER_DIRECTIONS.entries()) {
     const layout = dataBlockLayout(preferred, 7, 5);
     const leader = layout.leaders[preferred];
-    assert.equal(placeDataBlocks([block], [], layout)[0], preferred);
+    assert.equal(placeDataBlocks([block], [], layout)[0].direction, preferred);
     assert.ok(Math.abs(Math.hypot(...leader.toPx) - 63) < 1);
     assert.equal(leader.side, dir.bearing > 180 ? -1 : 1);
     assert.equal(layout.fontSize, 17);
@@ -616,14 +668,16 @@ test('leader settings change the same endpoints and metrics used for declutterin
   }
   const east = LEADER_DIRECTIONS.findIndex((d) => d.name === 'E');
   // At the small size this fits to the east. The larger text hits the other target.
-  assert.equal(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 0))[0], east);
-  assert.notEqual(placeDataBlocks([block], [[181, 100]], dataBlockLayout(east, 2, 5))[0], east);
+  const direction = (...args: Parameters<typeof placeDataBlocks>) =>
+    placeDataBlocks(...args)[0].direction;
+  assert.equal(direction([block], [[181, 100]], dataBlockLayout(east, 2, 0)), east);
+  assert.notEqual(direction([block], [[181, 100]], dataBlockLayout(east, 2, 5)), east);
   assert.notEqual(
-    placeDataBlocks([block], [], dataBlockLayout(east), undefined, [[124, 90, 200, 110]])[0],
+    direction([block], [], dataBlockLayout(east), undefined, [[124, 90, 200, 110]]),
     east
   );
   // A previously clear leader near the right edge should point back into the scope.
   const layout = dataBlockLayout(east);
   const [placed] = placeDataBlocks([{ ...block, previous: east }], [], layout, [0, 0, 110, 200]);
-  assert.equal(layout.leaders[placed].side, -1);
+  assert.equal(layout.leaders[placed.direction].side, -1);
 });

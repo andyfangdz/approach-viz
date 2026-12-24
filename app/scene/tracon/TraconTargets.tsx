@@ -21,6 +21,7 @@ import {
 } from './data-block';
 import {
   type DataBlockToPlace,
+  type PlacedDataBlock,
   type ScreenBox,
   dataBlockLayout,
   TARGET_SYMBOL_PX,
@@ -91,13 +92,20 @@ interface DataBlock {
   position: readonly [number, number, number];
   /** One line (partial or limited) or two (full). */
   lines: readonly string[];
+  /** The shorter block drawn when this one fits nowhere clear. */
+  fallbackLines: readonly string[] | null;
+  /** Full blocks keep their brightness when they fall back to one line. */
+  full: boolean;
+  /** Selected by the user: always drawn. */
+  keep: boolean;
 }
 
 /**
- * Leader direction per data block at the current view, recomputed when the
- * view or the blocks change. Each block keeps its last direction while that
- * stays clear (see `placeDataBlocks`). Every target symbol is kept clear,
- * including targets with no data block (above the altitude filter).
+ * Leader direction and form per data block at the current view, recomputed
+ * when the view or the blocks change. Each block keeps its last direction
+ * while that stays clear (see `placeDataBlocks`); one with no clear spot
+ * falls back to its shorter form or is left off. Every target symbol is
+ * kept clear, including targets with no data block (above the altitude filter).
  */
 function useLeaderDirections(
   blocks: readonly DataBlock[],
@@ -105,8 +113,8 @@ function useLeaderDirections(
   groupRef: RefObject<THREE.Group | null>,
   layout: ReturnType<typeof dataBlockLayout>,
   reserved: readonly ScreenBox[]
-): readonly number[] {
-  const [directions, setDirections] = useState<readonly number[]>([]);
+): readonly PlacedDataBlock[] {
+  const [placements, setPlacements] = useState<readonly PlacedDataBlock[]>([]);
   const previousByHex = useRef(new Map<string, number>());
   const last = useRef<{
     view: THREE.Matrix4;
@@ -164,14 +172,19 @@ function useLeaderDirections(
       );
       if (screen) otherTargets.push(screen);
     }
-    const candidates: DataBlockToPlace[] = blocks.map(({ hex, position, lines }) => {
-      return {
-        screen: toScreen(position[0], position[1], position[2]),
-        chars: Math.max(...lines.map((line) => line.length)),
-        lines: lines.length === 2 ? 2 : 1,
-        previous: previousByHex.current.get(hex) ?? null
-      };
+    const measure = (lines: readonly string[]) => ({
+      chars: Math.max(...lines.map((line) => line.length)),
+      lines: lines.length === 2 ? (2 as const) : (1 as const)
     });
+    const candidates: DataBlockToPlace[] = blocks.map(
+      ({ hex, position, lines, fallbackLines, keep }) => ({
+        screen: toScreen(position[0], position[1], position[2]),
+        ...measure(lines),
+        previous: previousByHex.current.get(hex) ?? null,
+        fallback: fallbackLines ? measure(fallbackLines) : undefined,
+        keep
+      })
+    );
     const placed = placeDataBlocks(
       candidates,
       otherTargets,
@@ -179,22 +192,21 @@ function useLeaderDirections(
       [4, 4, size.width - 4, size.height - 4],
       reserved
     );
+    // Off-screen and left-off blocks keep their direction for when they return.
     const remembered = new Map<string, number>();
-    blocks.forEach(({ hex }, index) => {
-      remembered.set(hex, placed[index]);
-      // Off-screen aircraft keep their previous direction for re-entry but
-      // must not project orphan leaders or text back into the viewport.
-      if (!candidates[index].screen) placed[index] = -1;
-    });
+    blocks.forEach(({ hex }, index) => remembered.set(hex, placed[index].direction));
     previousByHex.current = remembered;
-    setDirections((current) =>
-      current.length === placed.length && current.every((value, i) => value === placed[i])
+    setPlacements((current) =>
+      current.length === placed.length &&
+      current.every(
+        (value, i) => value.direction === placed[i].direction && value.form === placed[i].form
+      )
         ? current
         : placed
     );
   });
 
-  return directions;
+  return placements;
 }
 
 /**
@@ -283,7 +295,9 @@ export function TraconTargets({
       filter
     );
     setBlockOverrides((current) => {
-      const next = new Map(current);
+      // Drop choices for aircraft no longer on the scope so the map stays small.
+      const present = new Set(renderBuffers.targetHexes);
+      const next = new Map([...current].filter(([key]) => present.has(key)));
       const override = toggleDataBlock(automatic, current.get(hex));
       if (override) next.set(hex, override);
       else next.delete(hex);
@@ -315,17 +329,24 @@ export function TraconTargets({
       );
       if (kind === 'none' || (kind !== 'full' && brightness.limited === 0)) continue;
       const fields = renderBuffers.dataBlockFields[i];
+      const block = { target: i, hex: targetHexes[i], position };
       if (kind === 'full') {
-        const lines = [renderBuffers.dataBlockIdents[i], fields];
-        (override === 'full' ? selectedBlocks : fullBlocks).push({
-          target: i,
-          hex: targetHexes[i],
-          position,
-          lines
+        const keep = override === 'full';
+        (keep ? selectedBlocks : fullBlocks).push({
+          ...block,
+          lines: [renderBuffers.dataBlockIdents[i], fields],
+          fallbackLines: [shortDataBlockLine(fields, 'partial')],
+          full: true,
+          keep
         });
       } else {
-        const lines = [shortDataBlockLine(fields, kind)];
-        shortBlocks.push({ target: i, hex: targetHexes[i], position, lines });
+        shortBlocks.push({
+          ...block,
+          lines: [shortDataBlockLine(fields, kind)],
+          fallbackLines: kind === 'partial' ? [shortDataBlockLine(fields, 'limited')] : null,
+          full: false,
+          keep: false
+        });
       }
     }
     // Selected (full) blocks claim their places first.
@@ -354,7 +375,7 @@ export function TraconTargets({
     }
     return boxes;
   }, [size, characterSize.lists, showAltitudeStalks, brightness.compass]);
-  const directions = useLeaderDirections(
+  const placements = useLeaderDirections(
     blocks,
     renderBuffers.targetPositions,
     groupRef,
@@ -375,12 +396,18 @@ export function TraconTargets({
     };
     const lineLabels: SceneLabel[] = [];
     const leaders = LEADER_DIRECTIONS.map((): number[] => []);
-    blocks.forEach(({ position, lines }, index) => {
-      const direction = directions.length === blocks.length ? directions[index] : layout.preferred;
-      if (direction < 0) return;
-      leaders[direction].push(...position);
+    const current = placements.length === blocks.length;
+    blocks.forEach((block, index) => {
+      // Until the first placement, draw each block as given in the preferred direction.
+      const { direction, form } = current
+        ? placements[index]
+        : { direction: layout.preferred, form: 0 };
+      if (form === null) return;
+      const lines = form === 1 && block.fallbackLines ? block.fallbackLines : block.lines;
+      leaders[direction].push(...block.position);
       const anchor = layout.leaders[direction];
-      const style = lines.length === 2 ? fullStyle : shortStyle;
+      const style = block.full ? fullStyle : shortStyle;
+      const { position } = block;
       lines.forEach((text, line) => {
         lineLabels.push({
           text,
@@ -394,7 +421,7 @@ export function TraconTargets({
       });
     });
     return { lineLabels, leaders: leaders.map((list) => new Float32Array(list)) };
-  }, [blocks, directions, layout, brightness.full, brightness.limited]);
+  }, [blocks, placements, layout, brightness.full, brightness.limited]);
 
   return (
     <group ref={groupRef}>

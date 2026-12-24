@@ -2,7 +2,10 @@
 // Terrarium elevation raster in the scene-geometry worker. Terrarium carries
 // ocean bathymetry below 0 m, so the 0 m contour is the coastline (bays,
 // sounds, and tidal rivers included). Inland lakes sit above sea level and
-// are not traced. Kept free of `three` and the DOM for unit tests.
+// are not traced; inland land below sea level (the Imperial Valley and
+// Salton Sea, Death Valley, reclaimed delta islands) is not sea and is
+// filled in before tracing (see `fillInlandDepressions`). Kept free of
+// `three` and the DOM for unit tests.
 
 import { latLonToLocal } from '../approach-path/coordinates';
 import {
@@ -70,6 +73,54 @@ function smoothedElevations(raster: ElevationRaster): Float32Array {
   return smoothed;
 }
 
+/** Below this, a pixel is open water: no inland depression in the US is this deep. */
+const OPEN_WATER_DEPTH_M = -100;
+
+/**
+ * Raises land that lies below sea level but is not sea to just above 0 m,
+ * in place: each 4-connected region at or below 0 m counts as sea only if
+ * it reaches the raster edge or a missing tile (so it may continue as open
+ * water beyond them) or holds open water deeper than `OPEN_WATER_DEPTH_M`.
+ */
+export function fillInlandDepressions(elevations: Float32Array, width: number, height: number) {
+  const visited = new Uint8Array(width * height);
+  const region: number[] = [];
+  const stack: number[] = [];
+  for (let start = 0; start < width * height; start += 1) {
+    if (visited[start] || !(elevations[start] <= 0)) continue;
+    region.length = 0;
+    stack.push(start);
+    visited[start] = 1;
+    let sea = false;
+    while (stack.length > 0) {
+      const index = stack.pop()!;
+      region.push(index);
+      if (elevations[index] < OPEN_WATER_DEPTH_M) sea = true;
+      const col = index % width;
+      const row = (index - col) / width;
+      if (col === 0 || row === 0 || col === width - 1 || row === height - 1) sea = true;
+      const neighbors = [
+        col > 0 ? index - 1 : -1,
+        col < width - 1 ? index + 1 : -1,
+        row > 0 ? index - width : -1,
+        row < height - 1 ? index + width : -1
+      ];
+      for (const next of neighbors) {
+        if (next < 0 || visited[next]) continue;
+        const value = elevations[next];
+        if (Number.isNaN(value)) {
+          sea = true;
+          continue;
+        }
+        if (value > 0) continue;
+        visited[next] = 1;
+        stack.push(next);
+      }
+    }
+    if (!sea) for (const index of region) elevations[index] = 1;
+  }
+}
+
 /**
  * Marching-squares 0 m contour as line-segment pairs (6 floats each) at
  * height `y` in the local NM frame around `refLat`/`refLon`. Segments with
@@ -86,6 +137,7 @@ export function traceShoreline(
   const { raster, zoom, minTileX, minTileY } = source;
   const { width, height } = raster;
   const elevations = smoothedElevations(raster);
+  fillInlandDepressions(elevations, width, height);
   const worldPixels = TERRARIUM_TILE_SIZE * 2 ** zoom;
   const out: number[] = [];
   const maxRadiusSq = maxRadiusNm * maxRadiusNm;
