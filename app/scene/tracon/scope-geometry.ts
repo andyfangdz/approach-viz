@@ -339,3 +339,20 @@ export function buildEdgeCompassRose(
   }
   return { ticks, labels };
 }
+
+/**
+ * Airspace sectors the 3D scope draws: the same CLASS B and CLS C/D maps as
+ * the 2D floor lines, and none while the map B brightness group is off.
+ */
+export function scopeAirspaceSectors(
+  airspace: readonly AirspaceFeature[],
+  maps: { classB: boolean; classCD: boolean },
+  mapBrightness: number
+): AirspaceFeature[] {
+  if (mapBrightness <= 0) return [];
+  return airspace.filter(
+    (feature) =>
+      (maps.classB && feature.class === 'B') ||
+      (maps.classCD && (feature.class === 'C' || feature.class === 'D'))
+  );
+}

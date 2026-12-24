@@ -23,7 +23,8 @@ import { NexradVolumeOverlay } from '@/app/scene/NexradVolumeOverlay';
 import { ObstacleOverlay } from '@/app/scene/ObstacleOverlay';
 import { ProbSevereOverlay } from '@/app/scene/ProbSevereOverlay';
 import { altToY } from '@/app/scene/approach-path/coordinates';
-import { SCOPE_COLORS } from '@/app/scene/tracon/scope-colors';
+import { SCOPE_COLORS, scopeGray } from '@/app/scene/tracon/scope-colors';
+import { scopeAirspaceSectors } from '@/app/scene/tracon/scope-geometry';
 import { TraconScope } from '@/app/scene/tracon/TraconScope';
 import { TraconPerspectiveFraming, TraconScopeCamera } from '@/app/scene/tracon/TraconScopeCamera';
 import {
@@ -471,7 +472,19 @@ export const SceneCanvas = memo(function SceneCanvas({
     }
     return list;
   }, [tracon, airport, sceneData.elevationAirports]);
-  const airspaceFeatures = tracon ? tracon.airspace : sceneData.airspace;
+  const traconMaps = traconScopeSettings.maps;
+  const traconMapB = traconScopeSettings.brightness.mapB;
+  const airspaceFeatures = useMemo(
+    () =>
+      tracon
+        ? scopeAirspaceSectors(
+            tracon.airspace,
+            { classB: traconMaps.classB, classCD: traconMaps.classCD },
+            traconMapB
+          )
+        : sceneData.airspace,
+    [tracon, traconMaps.classB, traconMaps.classCD, traconMapB, sceneData.airspace]
+  );
   const hasApproachPlate = Boolean(sceneData.approachPlate);
   const isTiledSurface = !isTracon && (surfaceMode === 'satellite' || surfaceMode === '3dmap');
   const showFlatPlateSurface =
@@ -650,6 +663,7 @@ export const SceneCanvas = memo(function SceneCanvas({
             verticalScale={verticalScale}
             airportElevationFeet={floorElevationFeet}
             presentation={isTracon ? 'outline' : 'volume'}
+            outlineColor={isTracon ? scopeGray(traconMapB) : undefined}
           />
         )}
 
