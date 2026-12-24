@@ -11,7 +11,7 @@
  *                                      and a ready-to-run overlay command
  *
  * The generated test resolves altitudes through the shared engine and composes
- * segments via `compose_approach_scene` (the same function web and iOS call):
+ * segments via `compose_approach_scene` (the same function the web client calls):
  * the final path extends through the first missed-approach fix when it
  * resolves, transitions ending in `CI`/`VI`/`AF`/`RF` get the final's first
  * course-carrying leg appended (consumed by the engine's roll-out/lead-turn

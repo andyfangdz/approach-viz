@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { readChartTypeFromSearch, readSurfaceModeFromSearch } from '@/app/app-client-utils';
 import { SATELLITE_MAX_RETRIES } from '@/app/app-client/constants';
 import type { ChartType, SurfaceMode } from '@/app/app-client/types';
@@ -30,21 +30,18 @@ export function useSurfaceState() {
     }
   }, []);
 
-  const resetSurfaceErrors = useCallback(() => {
+  const resetSurfaceErrors = () => {
     setSurfaceErrorMessage('');
     setSatelliteRetryCount(0);
     setSatelliteRetryNonce(0);
-  }, []);
+  };
 
-  const handleSurfaceModeSelected = useCallback(
-    (mode: SurfaceMode) => {
-      resetSurfaceErrors();
-      setSurfaceMode(mode);
-    },
-    [resetSurfaceErrors]
-  );
+  const handleSurfaceModeSelected = (mode: SurfaceMode) => {
+    resetSurfaceErrors();
+    setSurfaceMode(mode);
+  };
 
-  const handleSatelliteRuntimeError = useCallback((message: string, error?: Error) => {
+  const handleSatelliteRuntimeError = (message: string, error?: Error) => {
     console.error('3D tiles surface rendering failed', error);
     setSatelliteRetryCount((previousCount) => {
       if (previousCount >= SATELLITE_MAX_RETRIES) {
@@ -60,7 +57,7 @@ export function useSurfaceState() {
       }
       return nextCount;
     });
-  }, []);
+  };
 
   return {
     surfaceMode,

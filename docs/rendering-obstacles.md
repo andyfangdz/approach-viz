@@ -34,4 +34,3 @@ The `Obstacles` layer (web `obstacles`, default off) renders FAA Digital Obstacl
 ## Legend / state
 
 - The layer toggles from the Layers panel (`Obstacles`), serializes to the URL as `+obstacles`/`-obstacles` deltas like every other layer, and adds an `Obstacles` legend entry when enabled. Range/threshold/label options persist in localStorage with the other scene options.
-- The native iOS/macOS renderer does not draw this layer yet.

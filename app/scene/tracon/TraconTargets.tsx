@@ -238,10 +238,7 @@ export function TraconTargets({
     placingRings,
     quickLook
   } = settings;
-  const layout = useMemo(
-    () => dataBlockLayout(leaderDirection, leaderLength, characterSize.blocks),
-    [leaderDirection, leaderLength, characterSize.blocks]
-  );
+  const layout = dataBlockLayout(leaderDirection, leaderLength, characterSize.blocks);
   const leaderGlyphs = useMemo(
     () =>
       layout.leaders.map(
@@ -254,24 +251,15 @@ export function TraconTargets({
       ),
     [layout]
   );
-  const predictedTrackGeometry = useMemo(
-    () => segmentsGeometry(renderBuffers.predictedTrackSegments),
-    [renderBuffers]
-  );
-  const stalkGeometry = useMemo(
-    () => segmentsGeometry(renderBuffers.altitudeStalkSegments),
-    [renderBuffers]
-  );
+  const predictedTrackGeometry = segmentsGeometry(renderBuffers.predictedTrackSegments);
+  const stalkGeometry = segmentsGeometry(renderBuffers.altitudeStalkSegments);
   useEffect(() => () => predictedTrackGeometry?.dispose(), [predictedTrackGeometry]);
   useEffect(() => () => stalkGeometry?.dispose(), [stalkGeometry]);
 
   const [blockOverrides, setBlockOverrides] = useState<ReadonlyMap<string, DataBlockOverride>>(
     () => new Map()
   );
-  const filter = useMemo(
-    () => ({ lowFeet: null, highFeet: altitudeFilterHighFeet }),
-    [altitudeFilterHighFeet]
-  );
+  const filter = { lowFeet: null, highFeet: altitudeFilterHighFeet };
   const groupRef = useRef<THREE.Group>(null);
   const camera = useThree((state) => state.camera);
   const { symbols, blocks } = useMemo(() => {

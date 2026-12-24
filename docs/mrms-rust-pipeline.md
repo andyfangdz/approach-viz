@@ -152,7 +152,7 @@ Prerequisite for local cross mode: install either `cargo-zigbuild` (`cargo insta
 
 This script:
 
-- syncs the Rust workspace files needed for `approach-viz-runtime` (`Cargo.toml`, `Cargo.lock`, `services/runtime-rs/`, `crates/approach-viz-core/`, and `tools/uniffi-bindgen-swift/`) through a staged remote workspace replacement (prevents stale file collisions from prior layouts) and excludes local `target/` build artifacts from upload
+- syncs the Rust workspace files needed for `approach-viz-runtime` (`Cargo.toml`, `Cargo.lock`, `services/runtime-rs/`, `crates/approach-viz-core/`, and `crates/approach-viz-server-wasm/`) through a staged remote workspace replacement (prevents stale file collisions from prior layouts) and excludes local `target/` build artifacts from upload
 - uploads a locked local cross-compiled `aarch64-unknown-linux-gnu` binary (`RUNTIME_DEPLOY_BUILD_MODE=local-cross`, default preference with auto-fallback) or builds `cargo build --release --locked` on host (`RUNTIME_DEPLOY_BUILD_MODE=remote`)
 - backs up any existing `/usr/local/bin/approach-viz-runtime` to `approach-viz-runtime.previous` and installs the new binary; on a failed post-restart health check it automatically rolls back to the previous binary
 - installs/enables `approach-viz-runtime.service`

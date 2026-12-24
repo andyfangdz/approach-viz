@@ -11,7 +11,6 @@ export default tseslint.config(
       'data/**',
       'public/data/**',
       'public/service-worker.js',
-      'public/approach_viz_core.js',
       'services/runtime-rs/target/**',
       'packages/approach-viz-core-wasm/**',
       'packages/approach-viz-server-wasm/**'

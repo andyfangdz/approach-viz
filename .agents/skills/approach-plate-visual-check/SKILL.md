@@ -14,7 +14,7 @@ makes that comparison repeatable:
 1. Fetch and render the official FAA plate (d-TPP) for an airport + approach.
 2. Dump the **shared Rust engine's** computed geometry for real CIFP procedures
    as top-down "segments files" (so what you inspect is exactly what ships to
-   web and iOS) — one command, no hand-edited test code.
+   the web client) — one command, no hand-edited test code.
 3. **Overlay** the computed geometry directly on the plate using the plate's
    embedded georeference (GPTS/LPTS viewport control points — the same data the
    app's `ApproachPlateSurface` uses). That shows whether a computed turn/arc
@@ -76,7 +76,7 @@ python3 "$SKILL/scripts/overlay_geometry.py" \
 2. **Dump geometry.** `dump_geometry.sh <ICAO>:<PROC_ID> ...` produces one
    segments file per procedure from the real CIFP data, through the same
    `resolve_approach_altitudes` + `compose_approach_scene` + `build_path_geometry` + `build_hold_geometry`
-   calls the web (WASM) and iOS (UniFFI) clients make, with the shared
+   calls the web (WASM) client makes, with the shared
    composition export (final extended through the first missed fix; the final's first
    course-carrying leg appended to `CI`/`VI`/`AF`/`RF`-terminated transitions;
    holds dumped separately).

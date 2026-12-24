@@ -237,23 +237,13 @@ export const SatelliteSurface = memo(function SatelliteSurface({
   const chartOverlayEnabled = Boolean(chartOverlay && chartTexture && chartHomography);
   const flattenBathymetryUniformValue = flattenBathymetry ? 1 : 0;
 
-  const ecefToLocal = useMemo(
-    () =>
-      computeEcefToLocalNmFrame(
-        safeLat,
-        safeLon,
-        (safeAirportElevationFeet + safeGeoidSeparationFeet) * FEET_TO_METERS
-      ),
-    [safeLat, safeLon, safeAirportElevationFeet, safeGeoidSeparationFeet]
+  const ecefToLocal = computeEcefToLocalNmFrame(
+    safeLat,
+    safeLon,
+    (safeAirportElevationFeet + safeGeoidSeparationFeet) * FEET_TO_METERS
   );
-  const airportElevationY = useMemo(
-    () => safeAirportElevationFeet * FEET_TO_NM * verticalScale,
-    [safeAirportElevationFeet, verticalScale]
-  );
-  const rendererKey = useMemo(
-    () => `${apiKey}:${safeLat.toFixed(5)}:${safeLon.toFixed(5)}`,
-    [apiKey, safeLat, safeLon]
-  );
+  const airportElevationY = safeAirportElevationFeet * FEET_TO_NM * verticalScale;
+  const rendererKey = `${apiKey}:${safeLat.toFixed(5)}:${safeLon.toFixed(5)}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -405,7 +395,7 @@ export const SatelliteSurface = memo(function SatelliteSurface({
     []
   );
 
-  const syncPatchedMaterials = useCallback(() => {
+  const syncPatchedMaterials = () => {
     const textureValue = overlayEnabled && plateTexture ? plateTexture : EMPTY_TEXTURE;
     const enabledValue = overlayEnabled ? 1 : 0;
     const homographyValue = overlayEnabled && plateHomography ? plateHomography : null;
@@ -435,73 +425,62 @@ export const SatelliteSurface = memo(function SatelliteSurface({
       }
     }
     invalidate();
-  }, [
-    invalidate,
-    overlayEnabled,
-    plateTexture,
-    plateHomography,
-    chartOverlayEnabled,
-    chartTexture,
-    chartHomography,
-    flattenBathymetryUniformValue,
-    verticalScale
-  ]);
+  };
 
-  const patchMaterial = useCallback(
-    (material: THREE.Material) => {
-      if (patchedMaterialsRef.current.has(material)) return;
-      const originalOnBeforeCompile = material.onBeforeCompile.bind(material);
-      const originalCustomProgramCacheKey = material.customProgramCacheKey.bind(material);
-      const uniforms: PatchedMaterialUniforms = {
-        uPlateMap: { value: overlayEnabled && plateTexture ? plateTexture : EMPTY_TEXTURE },
-        uPlateEnabled: { value: overlayEnabled ? 1 : 0 },
-        uPlateHomography: {
-          value:
-            overlayEnabled && plateHomography
-              ? plateHomography.clone()
-              : new THREE.Matrix3().identity()
-        },
-        uChartMap: {
-          value: chartOverlayEnabled && chartTexture ? chartTexture : EMPTY_TEXTURE
-        },
-        uChartEnabled: { value: chartOverlayEnabled ? 1 : 0 },
-        uChartHomography: {
-          value:
-            chartOverlayEnabled && chartHomography
-              ? chartHomography.clone()
-              : new THREE.Matrix3().identity()
-        },
-        uSeaLevelY: { value: SEA_LEVEL_Y },
-        uFlattenBathymetry: { value: flattenBathymetryUniformValue },
-        uEarthRadiusNm: { value: EARTH_RADIUS_NM },
-        uVerticalScale: { value: verticalScale }
-      };
+  const patchMaterial = (material: THREE.Material) => {
+    if (patchedMaterialsRef.current.has(material)) return;
+    const originalOnBeforeCompile = material.onBeforeCompile.bind(material);
+    const originalCustomProgramCacheKey = material.customProgramCacheKey.bind(material);
+    const uniforms: PatchedMaterialUniforms = {
+      uPlateMap: { value: overlayEnabled && plateTexture ? plateTexture : EMPTY_TEXTURE },
+      uPlateEnabled: { value: overlayEnabled ? 1 : 0 },
+      uPlateHomography: {
+        value:
+          overlayEnabled && plateHomography
+            ? plateHomography.clone()
+            : new THREE.Matrix3().identity()
+      },
+      uChartMap: {
+        value: chartOverlayEnabled && chartTexture ? chartTexture : EMPTY_TEXTURE
+      },
+      uChartEnabled: { value: chartOverlayEnabled ? 1 : 0 },
+      uChartHomography: {
+        value:
+          chartOverlayEnabled && chartHomography
+            ? chartHomography.clone()
+            : new THREE.Matrix3().identity()
+      },
+      uSeaLevelY: { value: SEA_LEVEL_Y },
+      uFlattenBathymetry: { value: flattenBathymetryUniformValue },
+      uEarthRadiusNm: { value: EARTH_RADIUS_NM },
+      uVerticalScale: { value: verticalScale }
+    };
 
-      material.onBeforeCompile = (shader, renderer) => {
-        shader.uniforms.uPlateMap = uniforms.uPlateMap;
-        shader.uniforms.uPlateEnabled = uniforms.uPlateEnabled;
-        shader.uniforms.uPlateHomography = uniforms.uPlateHomography;
-        shader.uniforms.uChartMap = uniforms.uChartMap;
-        shader.uniforms.uChartEnabled = uniforms.uChartEnabled;
-        shader.uniforms.uChartHomography = uniforms.uChartHomography;
-        shader.uniforms.uSeaLevelY = uniforms.uSeaLevelY;
-        shader.uniforms.uFlattenBathymetry = uniforms.uFlattenBathymetry;
-        shader.uniforms.uEarthRadiusNm = uniforms.uEarthRadiusNm;
-        shader.uniforms.uVerticalScale = uniforms.uVerticalScale;
+    material.onBeforeCompile = (shader, renderer) => {
+      shader.uniforms.uPlateMap = uniforms.uPlateMap;
+      shader.uniforms.uPlateEnabled = uniforms.uPlateEnabled;
+      shader.uniforms.uPlateHomography = uniforms.uPlateHomography;
+      shader.uniforms.uChartMap = uniforms.uChartMap;
+      shader.uniforms.uChartEnabled = uniforms.uChartEnabled;
+      shader.uniforms.uChartHomography = uniforms.uChartHomography;
+      shader.uniforms.uSeaLevelY = uniforms.uSeaLevelY;
+      shader.uniforms.uFlattenBathymetry = uniforms.uFlattenBathymetry;
+      shader.uniforms.uEarthRadiusNm = uniforms.uEarthRadiusNm;
+      shader.uniforms.uVerticalScale = uniforms.uVerticalScale;
 
-        shader.vertexShader = shader.vertexShader.replace(
-          '#include <common>',
-          `#include <common>
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
 uniform float uSeaLevelY;
 uniform float uFlattenBathymetry;
 uniform float uEarthRadiusNm;
 uniform float uVerticalScale;
 varying vec3 vPlateWorldPos;
 vec4 seaLevelClampedWorldPosition;`
-        );
-        shader.vertexShader = shader.vertexShader.replace(
-          '#include <project_vertex>',
-          `#include <project_vertex>
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
 vec4 seaLevelTransformedPosition = vec4(transformed, 1.0);
 #ifdef USE_BATCHING
 seaLevelTransformedPosition = batchingMatrix * seaLevelTransformedPosition;
@@ -522,17 +501,17 @@ if (uFlattenBathymetry > 0.5) {
 mvPosition = viewMatrix * seaLevelClampedWorldPosition;
 gl_Position = projectionMatrix * mvPosition;
 vPlateWorldPos = seaLevelClampedWorldPosition.xyz;`
-        );
-        shader.vertexShader = shader.vertexShader.replace(
-          '#include <worldpos_vertex>',
-          `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
 vec4 worldPosition = seaLevelClampedWorldPosition;
 #endif`
-        );
+      );
 
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <common>',
-          `#include <common>
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
 uniform sampler2D uPlateMap;
 uniform float uPlateEnabled;
 uniform mat3 uPlateHomography;
@@ -540,10 +519,10 @@ uniform sampler2D uChartMap;
 uniform float uChartEnabled;
 uniform mat3 uChartHomography;
 varying vec3 vPlateWorldPos;`
-        );
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
 if (uChartEnabled > 0.5) {
   vec3 chartUvH = uChartHomography * vec3(vPlateWorldPos.x, vPlateWorldPos.z, 1.0);
   if (abs(chartUvH.z) > 1e-5) {
@@ -564,43 +543,32 @@ if (uPlateEnabled > 0.5) {
     }
   }
 }`
-        );
+      );
 
-        if (originalOnBeforeCompile) {
-          originalOnBeforeCompile(shader, renderer);
-        }
-      };
-      material.customProgramCacheKey = () => {
-        const baseKey = originalCustomProgramCacheKey ? originalCustomProgramCacheKey() : '';
-        return `${baseKey}|faa-overlay-v5`;
-      };
+      if (originalOnBeforeCompile) {
+        originalOnBeforeCompile(shader, renderer);
+      }
+    };
+    material.customProgramCacheKey = () => {
+      const baseKey = originalCustomProgramCacheKey ? originalCustomProgramCacheKey() : '';
+      return `${baseKey}|faa-overlay-v5`;
+    };
 
-      patchedMaterialsRef.current.add(material);
-      patchedStateRef.current.set(material, { uniforms });
-      const handleDispose = () => {
-        patchedMaterialsRef.current.delete(material);
-        patchedStateRef.current.delete(material);
-        const disposeListener = disposeListenerRef.current.get(material);
-        if (disposeListener) {
-          material.removeEventListener('dispose', disposeListener);
-          disposeListenerRef.current.delete(material);
-        }
-      };
-      disposeListenerRef.current.set(material, handleDispose);
-      material.addEventListener('dispose', handleDispose);
-      material.needsUpdate = true;
-    },
-    [
-      overlayEnabled,
-      plateHomography,
-      plateTexture,
-      chartOverlayEnabled,
-      chartHomography,
-      chartTexture,
-      flattenBathymetryUniformValue,
-      verticalScale
-    ]
-  );
+    patchedMaterialsRef.current.add(material);
+    patchedStateRef.current.set(material, { uniforms });
+    const handleDispose = () => {
+      patchedMaterialsRef.current.delete(material);
+      patchedStateRef.current.delete(material);
+      const disposeListener = disposeListenerRef.current.get(material);
+      if (disposeListener) {
+        material.removeEventListener('dispose', disposeListener);
+        disposeListenerRef.current.delete(material);
+      }
+    };
+    disposeListenerRef.current.set(material, handleDispose);
+    material.addEventListener('dispose', handleDispose);
+    material.needsUpdate = true;
+  };
 
   const patchSceneMaterials = useCallback(
     (scene: THREE.Object3D) => {
@@ -616,40 +584,34 @@ if (uPlateEnabled > 0.5) {
     [patchMaterial]
   );
 
-  const patchLoadedModels = useCallback(() => {
+  const patchLoadedModels = () => {
     const renderer = tilesRendererRef.current;
     if (!renderer) return;
     renderer.forEachLoadedModel((scene: THREE.Object3D) => {
       patchSceneMaterials(scene);
     });
     syncPatchedMaterials();
-  }, [patchSceneMaterials, syncPatchedMaterials]);
+  };
 
   useEffect(() => {
     patchLoadedModels();
   }, [patchLoadedModels]);
 
-  const handleLoadError = useCallback(
-    (event: { error: Error }) => {
-      loadErrorCountRef.current += 1;
-      // Ignore sporadic network/tile misses; fail over only when repeated quickly.
-      if (loadErrorCountRef.current < 16 || fatalErrorReportedRef.current) return;
-      fatalErrorReportedRef.current = true;
-      onRuntimeError?.('3D tiles failed repeatedly.', event.error);
-    },
-    [onRuntimeError]
-  );
-  const handleLoadModel = useCallback(
-    (event: { scene: THREE.Object3D }) => {
-      patchSceneMaterials(event.scene);
-      syncPatchedMaterials();
-    },
-    [patchSceneMaterials, syncPatchedMaterials]
-  );
-  const handleTilesLoadEnd = useCallback(() => {
+  const handleLoadError = (event: { error: Error }) => {
+    loadErrorCountRef.current += 1;
+    // Ignore sporadic network/tile misses; fail over only when repeated quickly.
+    if (loadErrorCountRef.current < 16 || fatalErrorReportedRef.current) return;
+    fatalErrorReportedRef.current = true;
+    onRuntimeError?.('3D tiles failed repeatedly.', event.error);
+  };
+  const handleLoadModel = (event: { scene: THREE.Object3D }) => {
+    patchSceneMaterials(event.scene);
+    syncPatchedMaterials();
+  };
+  const handleTilesLoadEnd = () => {
     loadErrorCountRef.current = 0;
     patchLoadedModels();
-  }, [patchLoadedModels]);
+  };
 
   if (!apiKey) {
     return (

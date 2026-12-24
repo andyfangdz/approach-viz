@@ -4,7 +4,7 @@
 
 - Host: Windows Dev Kit 2023, running Ubuntu 26.04 ARM64 (not Windows/WSL).
 - SSH: `windows-dev-kit`, user `andy`, port `2222`; tailnet name `andy-windows-dev-kit-2023.pigeon-justice.ts.net`.
-- Public URL: `https://approach-runtime.andyfang.app`. Web and native client URLs do not change.
+- Public URL: `https://approach-runtime.andyfang.app`. The web client URL does not change.
 - Origin: `127.0.0.1:9191`; never bound to the public or LAN interface.
 - System services: `approach-viz-runtime.service` and `approach-viz-tunnel.service`, enabled at boot and restarted on failure.
 - Runtime: `/usr/local/bin/approach-viz-runtime`.

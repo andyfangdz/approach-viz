@@ -587,106 +587,46 @@ fn assemble_scan_snapshot(
     let level_bounds = compute_level_bounds(&level_km);
 
     let point_count = base_grid.nx as usize * base_grid.ny as usize;
-    let top18_values = validate_echo_top_values(
-        echo_top_bundle
-            .top18
-            .as_ref()
-            .map(|(_timestamp, field)| field),
-        &base_grid,
-        point_count,
-        MRMS_ECHO_TOP_18_PRODUCT,
-        timestamp,
-    );
-    let top30_values = validate_echo_top_values(
-        echo_top_bundle
-            .top30
-            .as_ref()
-            .map(|(_timestamp, field)| field),
-        &base_grid,
-        point_count,
-        MRMS_ECHO_TOP_30_PRODUCT,
-        timestamp,
-    );
-    let top50_values = validate_echo_top_values(
-        echo_top_bundle
-            .top50
-            .as_ref()
-            .map(|(_timestamp, field)| field),
-        &base_grid,
-        point_count,
-        MRMS_ECHO_TOP_50_PRODUCT,
-        timestamp,
-    );
-    let top60_values = validate_echo_top_values(
-        echo_top_bundle
-            .top60
-            .as_ref()
-            .map(|(_timestamp, field)| field),
-        &base_grid,
-        point_count,
-        MRMS_ECHO_TOP_60_PRODUCT,
-        timestamp,
-    );
+    let top_values: [Option<&AuxValues>; 4] = std::array::from_fn(|i| {
+        validate_echo_top_values(
+            echo_top_bundle[i].as_ref().map(|(_timestamp, field)| field),
+            &base_grid,
+            point_count,
+            ECHO_TOP_PRODUCTS[i],
+            timestamp,
+        )
+    });
     let mut echo_tops: Vec<StoredEchoTop> = Vec::new();
-    let mut max_top18_feet: Option<u16> = None;
-    let mut max_top30_feet: Option<u16> = None;
-    let mut max_top50_feet: Option<u16> = None;
-    let mut max_top60_feet: Option<u16> = None;
-    if top18_values.is_some()
-        || top30_values.is_some()
-        || top50_values.is_some()
-        || top60_values.is_some()
-    {
+    let mut max_top_feet: [Option<u16>; 4] = [None; 4];
+    if top_values.iter().any(Option::is_some) {
         echo_tops.reserve(point_count / 32);
         let nx = base_grid.nx as usize;
         // Value counts are validated against point_count above, so every
         // value_idx below is in range.
-        let sample = |values: Option<&AuxValues>, idx: usize| {
-            values.map_or(f32::NAN, |values| values.get(idx).unwrap_or(f32::NAN))
-        };
         for value_idx in 0..point_count {
-            let raw18 = sample(top18_values, value_idx);
-            let raw30 = sample(top30_values, value_idx);
-            let raw50 = sample(top50_values, value_idx);
-            let raw60 = sample(top60_values, value_idx);
+            let raw: [f32; 4] = std::array::from_fn(|i| {
+                top_values[i].map_or(f32::NAN, |values| values.get(value_idx).unwrap_or(f32::NAN))
+            });
 
             // Fast path: skip grid points with no positive finite echo-top
             // value (the overwhelming majority of the CONUS grid) before
             // doing any km→feet conversion or per-product tallying.
-            let has_signal = (raw18.is_finite() && raw18 > 0.0)
-                || (raw30.is_finite() && raw30 > 0.0)
-                || (raw50.is_finite() && raw50 > 0.0)
-                || (raw60.is_finite() && raw60 > 0.0);
-            if !has_signal {
+            if !raw.iter().any(|value| value.is_finite() && *value > 0.0) {
                 continue;
             }
 
-            let top18_feet = echo_top_km_to_feet(raw18).unwrap_or(0);
-            let top30_feet = echo_top_km_to_feet(raw30).unwrap_or(0);
-            let top50_feet = echo_top_km_to_feet(raw50).unwrap_or(0);
-            let top60_feet = echo_top_km_to_feet(raw60).unwrap_or(0);
-
-            if top18_feet == 0 && top30_feet == 0 && top50_feet == 0 && top60_feet == 0 {
+            let feet: [u16; 4] =
+                std::array::from_fn(|i| echo_top_km_to_feet(raw[i]).unwrap_or(0));
+            if feet == [0; 4] {
                 continue;
             }
-
-            if top18_feet > 0 {
-                max_top18_feet =
-                    Some(max_top18_feet.map_or(top18_feet, |value| value.max(top18_feet)));
-            }
-            if top30_feet > 0 {
-                max_top30_feet =
-                    Some(max_top30_feet.map_or(top30_feet, |value| value.max(top30_feet)));
-            }
-            if top50_feet > 0 {
-                max_top50_feet =
-                    Some(max_top50_feet.map_or(top50_feet, |value| value.max(top50_feet)));
-            }
-            if top60_feet > 0 {
-                max_top60_feet =
-                    Some(max_top60_feet.map_or(top60_feet, |value| value.max(top60_feet)));
+            for (max, &value) in max_top_feet.iter_mut().zip(&feet) {
+                if value > 0 {
+                    *max = Some(max.map_or(value, |current| current.max(value)));
+                }
             }
 
+            let [top18_feet, top30_feet, top50_feet, top60_feet] = feet;
             echo_tops.push(StoredEchoTop {
                 row: (value_idx / nx) as u16,
                 col: (value_idx % nx) as u16,
@@ -728,106 +668,25 @@ fn assemble_scan_snapshot(
     let mut tile_cursors: Vec<u32> = tile_offsets[..tile_count].to_vec();
     let mut voxels = vec![StoredVoxel::default(); running_offset as usize];
 
-    let precip_field = thermo_aux_bundle
-        .precip_flag
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let freezing_field = thermo_aux_bundle
-        .freezing_level
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let wet_bulb_field = thermo_aux_bundle
-        .wet_bulb_temp
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let surface_temp_field = thermo_aux_bundle
-        .surface_temp
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let bright_band_top_field = thermo_aux_bundle
-        .bright_band_top
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let bright_band_bottom_field = thermo_aux_bundle
-        .bright_band_bottom
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let rqi_field = thermo_aux_bundle
-        .radar_quality_index
-        .as_ref()
-        .map(|(_timestamp, field)| field);
-    let aux_context_available = precip_field.is_some()
-        || freezing_field.is_some()
-        || wet_bulb_field.is_some()
-        || surface_temp_field.is_some()
-        || (bright_band_top_field.is_some() && bright_band_bottom_field.is_some())
-        || rqi_field.is_some();
+    let aux = &thermo_aux_bundle;
+    let aux_context_available = aux.precip_flag.is_some()
+        || aux.freezing_level.is_some()
+        || aux.wet_bulb_temp.is_some()
+        || aux.surface_temp.is_some()
+        || (aux.bright_band_top.is_some() && aux.bright_band_bottom.is_some())
+        || aux.radar_quality_index.is_some();
     let base_point_count = base_grid.nx as usize * base_grid.ny as usize;
-    let precip_values = validate_base_aux_values(
-        precip_field,
-        &base_grid,
-        base_point_count,
-        "PrecipFlag_00.00",
-        timestamp,
-    );
-    let freezing_values = validate_base_aux_values(
-        freezing_field,
-        &base_grid,
-        base_point_count,
-        "ModelFreezingLevel",
-        timestamp,
-    );
-    let wet_bulb_values = validate_base_aux_values(
-        wet_bulb_field,
-        &base_grid,
-        base_point_count,
-        "ModelWetBulbTemp",
-        timestamp,
-    );
-    let surface_temp_values = validate_base_aux_values(
-        surface_temp_field,
-        &base_grid,
-        base_point_count,
-        "ModelSurfaceTemp",
-        timestamp,
-    );
-    let bright_band_top_values = validate_base_aux_values(
-        bright_band_top_field,
-        &base_grid,
-        base_point_count,
-        "BrightBandTop",
-        timestamp,
-    );
-    let bright_band_bottom_values = validate_base_aux_values(
-        bright_band_bottom_field,
-        &base_grid,
-        base_point_count,
-        "BrightBandBottom",
-        timestamp,
-    );
-    let rqi_values = validate_base_aux_values(
-        rqi_field,
-        &base_grid,
-        base_point_count,
-        "RadarQualityIndex",
-        timestamp,
-    );
+    let sampler = |entry, label| {
+        base_aux_sampler(entry, &base_grid, base_point_count, label, timestamp)
+    };
     let samplers = BaseAuxSamplers {
-        precip: AuxFieldSampler::new(precip_field, precip_values, &base_grid),
-        freezing: AuxFieldSampler::new(freezing_field, freezing_values, &base_grid),
-        wet_bulb: AuxFieldSampler::new(wet_bulb_field, wet_bulb_values, &base_grid),
-        surface_temp: AuxFieldSampler::new(surface_temp_field, surface_temp_values, &base_grid),
-        bright_band_top: AuxFieldSampler::new(
-            bright_band_top_field,
-            bright_band_top_values,
-            &base_grid,
-        ),
-        bright_band_bottom: AuxFieldSampler::new(
-            bright_band_bottom_field,
-            bright_band_bottom_values,
-            &base_grid,
-        ),
-        rqi: AuxFieldSampler::new(rqi_field, rqi_values, &base_grid),
+        precip: sampler(&aux.precip_flag, "PrecipFlag_00.00"),
+        freezing: sampler(&aux.freezing_level, "ModelFreezingLevel"),
+        wet_bulb: sampler(&aux.wet_bulb_temp, "ModelWetBulbTemp"),
+        surface_temp: sampler(&aux.surface_temp, "ModelSurfaceTemp"),
+        bright_band_top: sampler(&aux.bright_band_top, "BrightBandTop"),
+        bright_band_bottom: sampler(&aux.bright_band_bottom, "BrightBandBottom"),
+        rqi: sampler(&aux.radar_quality_index, "RadarQualityIndex"),
     };
 
     // Reusable working buffers for the per-level processing loop.
@@ -976,12 +835,12 @@ fn assemble_scan_snapshot(
         LEVEL_TAGS.len(),
         format_optional_i64(dual_pol.zdr_age_seconds),
         format_optional_i64(dual_pol.rhohv_age_seconds),
-        bool_label(precip_field.is_some()),
-        bool_label(freezing_field.is_some()),
-        bool_label(wet_bulb_field.is_some()),
-        bool_label(surface_temp_field.is_some()),
-        bool_label(bright_band_top_field.is_some() && bright_band_bottom_field.is_some()),
-        bool_label(rqi_field.is_some()),
+        bool_label(aux.precip_flag.is_some()),
+        bool_label(aux.freezing_level.is_some()),
+        bool_label(aux.wet_bulb_temp.is_some()),
+        bool_label(aux.surface_temp.is_some()),
+        bool_label(aux.bright_band_top.is_some() && aux.bright_band_bottom.is_some()),
+        bool_label(aux.radar_quality_index.is_some()),
         thermo_signal_voxel_count,
         thermo_no_signal_voxel_count,
         dual_missing_voxel_count,
@@ -1005,27 +864,20 @@ fn assemble_scan_snapshot(
         tile_offsets,
         voxels,
         echo_tops,
-        echo_top_debug: EchoTopDebugMetadata {
-            top18_timestamp: echo_top_bundle
-                .top18
-                .as_ref()
-                .map(|(timestamp, _field)| timestamp.clone()),
-            top30_timestamp: echo_top_bundle
-                .top30
-                .as_ref()
-                .map(|(timestamp, _field)| timestamp.clone()),
-            top50_timestamp: echo_top_bundle
-                .top50
-                .as_ref()
-                .map(|(timestamp, _field)| timestamp.clone()),
-            top60_timestamp: echo_top_bundle
-                .top60
-                .as_ref()
-                .map(|(timestamp, _field)| timestamp.clone()),
-            max_top18_feet,
-            max_top30_feet,
-            max_top50_feet,
-            max_top60_feet,
+        echo_top_debug: {
+            let [top18_timestamp, top30_timestamp, top50_timestamp, top60_timestamp] =
+                echo_top_bundle.map(|entry| entry.map(|(timestamp, _field)| timestamp));
+            let [max_top18_feet, max_top30_feet, max_top50_feet, max_top60_feet] = max_top_feet;
+            EchoTopDebugMetadata {
+                top18_timestamp,
+                top30_timestamp,
+                top50_timestamp,
+                top60_timestamp,
+                max_top18_feet,
+                max_top30_feet,
+                max_top50_feet,
+                max_top60_feet,
+            }
         },
         phase_debug: PhaseDebugMetadata {
             mode: mode.to_string(),
@@ -1057,13 +909,15 @@ struct ThermoAuxBundle {
     radar_quality_index: Option<(String, ParsedAuxField)>,
 }
 
-#[derive(Default)]
-struct EchoTopBundle {
-    top18: Option<(String, ParsedAuxField)>,
-    top30: Option<(String, ParsedAuxField)>,
-    top50: Option<(String, ParsedAuxField)>,
-    top60: Option<(String, ParsedAuxField)>,
-}
+/// Latest field at or before the scan for each of `ECHO_TOP_PRODUCTS`.
+type EchoTopBundle = [Option<(String, ParsedAuxField)>; 4];
+
+const ECHO_TOP_PRODUCTS: [&str; 4] = [
+    MRMS_ECHO_TOP_18_PRODUCT,
+    MRMS_ECHO_TOP_30_PRODUCT,
+    MRMS_ECHO_TOP_50_PRODUCT,
+    MRMS_ECHO_TOP_60_PRODUCT,
+];
 
 #[derive(Clone, Debug)]
 pub(crate) struct AuxFieldSampler<'a> {
@@ -1311,18 +1165,12 @@ async fn fetch_thermo_aux_bundle(state: &AppState, target_timestamp: &str) -> Th
 
 async fn fetch_echo_top_bundle(state: &AppState, target_timestamp: &str) -> EchoTopBundle {
     let (top18, top30, top50, top60) = tokio::join!(
-        fetch_latest_aux_field_at_or_before(state, MRMS_ECHO_TOP_18_PRODUCT, target_timestamp),
-        fetch_latest_aux_field_at_or_before(state, MRMS_ECHO_TOP_30_PRODUCT, target_timestamp),
-        fetch_latest_aux_field_at_or_before(state, MRMS_ECHO_TOP_50_PRODUCT, target_timestamp),
-        fetch_latest_aux_field_at_or_before(state, MRMS_ECHO_TOP_60_PRODUCT, target_timestamp),
+        fetch_latest_aux_field_at_or_before(state, ECHO_TOP_PRODUCTS[0], target_timestamp),
+        fetch_latest_aux_field_at_or_before(state, ECHO_TOP_PRODUCTS[1], target_timestamp),
+        fetch_latest_aux_field_at_or_before(state, ECHO_TOP_PRODUCTS[2], target_timestamp),
+        fetch_latest_aux_field_at_or_before(state, ECHO_TOP_PRODUCTS[3], target_timestamp),
     );
-
-    EchoTopBundle {
-        top18,
-        top30,
-        top50,
-        top60,
-    }
+    [top18, top30, top50, top60]
 }
 
 async fn fetch_latest_aux_field_at_or_before(
@@ -1342,6 +1190,18 @@ async fn fetch_latest_aux_field_at_or_before(
             None
         }
     }
+}
+
+fn base_aux_sampler<'a>(
+    entry: &'a Option<(String, ParsedAuxField)>,
+    base_grid: &GridDef,
+    point_count: usize,
+    product_label: &str,
+    timestamp: &str,
+) -> AuxFieldSampler<'a> {
+    let field = entry.as_ref().map(|(_timestamp, field)| field);
+    let values = validate_base_aux_values(field, base_grid, point_count, product_label, timestamp);
+    AuxFieldSampler::new(field, values, base_grid)
 }
 
 fn validate_base_aux_values<'a>(

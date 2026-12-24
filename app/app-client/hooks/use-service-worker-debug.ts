@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ensureServiceWorkerCacheRegistration,
   getServiceWorkerCacheDebugSnapshot,
@@ -26,7 +26,7 @@ export function useServiceWorkerDebug(dtppCycle: string | null | undefined) {
     EMPTY_SERVICE_WORKER_DEBUG
   );
 
-  const refreshServiceWorkerDebug = useCallback((cycle: string | null | undefined) => {
+  const refreshServiceWorkerDebug = (cycle: string | null | undefined) => {
     getServiceWorkerCacheDebugSnapshot(cycle)
       .then((snapshot) => {
         setServiceWorkerDebug(snapshot);
@@ -38,7 +38,7 @@ export function useServiceWorkerDebug(dtppCycle: string | null | undefined) {
           error instanceof Error ? error : String(error)
         );
       });
-  }, []);
+  };
 
   useEffect(() => {
     if (globalThis.window === undefined) return;

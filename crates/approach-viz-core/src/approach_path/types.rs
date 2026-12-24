@@ -4,7 +4,6 @@
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ApproachWaypoint {
     pub id: String,
     pub name: String,
@@ -17,7 +16,6 @@ pub struct ApproachWaypoint {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ApproachPathLeg {
     pub sequence: i32,
     pub waypoint_id: String,
@@ -44,7 +42,6 @@ pub struct ApproachPathLeg {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct TransitionLegs {
     pub name: String,
     pub legs: Vec<ApproachPathLeg>,
@@ -53,7 +50,6 @@ pub struct TransitionLegs {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ApproachPathMissedApproachClimbRequirement {
     pub feet_per_nm: f64,
     pub target_altitude_feet: Option<f64>,
@@ -62,7 +58,6 @@ pub struct ApproachPathMissedApproachClimbRequirement {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct Point3 {
     pub x: f64,
     pub y: f64,
@@ -72,7 +67,6 @@ pub struct Point3 {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct VerticalLine {
     pub x: f64,
     pub y: f64,
@@ -82,7 +76,6 @@ pub struct VerticalLine {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct TurnConstraintLabel {
     pub position: Point3,
     pub text: String,
@@ -93,7 +86,6 @@ pub struct TurnConstraintLabel {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct HoldProtectedArea {
     pub primary: Vec<Point3>,
     pub secondary: Vec<Point3>,
@@ -102,7 +94,6 @@ pub struct HoldProtectedArea {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct PathGeometryResult {
     pub points: Vec<Point3>,
     pub vertical_lines: Vec<VerticalLine>,
@@ -112,7 +103,6 @@ pub struct PathGeometryResult {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct TransitionAltitudeResult {
     pub name: String,
     pub altitudes: Vec<f64>,
@@ -121,7 +111,6 @@ pub struct TransitionAltitudeResult {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ApproachAltitudeResult {
     pub final_altitudes: Vec<f64>,
     pub transition_altitudes: Vec<TransitionAltitudeResult>,
@@ -132,7 +121,6 @@ pub struct ApproachAltitudeResult {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ResolveApproachAltitudesParams {
     pub final_legs: Vec<ApproachPathLeg>,
     pub transition_entries: Vec<TransitionLegs>,
@@ -148,7 +136,6 @@ pub struct ResolveApproachAltitudesParams {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct BuildPathGeometryParams {
     pub legs: Vec<ApproachPathLeg>,
     pub waypoints: Vec<ApproachWaypoint>,
@@ -168,7 +155,6 @@ pub const APPROACH_SCENE_SEGMENT_MISSED: &str = "missed";
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ComposeApproachSceneParams {
     pub final_legs: Vec<ApproachPathLeg>,
     pub transition_entries: Vec<TransitionLegs>,
@@ -184,7 +170,6 @@ pub struct ComposeApproachSceneParams {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ComposedPathSegment {
     /// `"transition"` | `"final"` | `"missed"`.
     pub kind: String,
@@ -197,7 +182,6 @@ pub struct ComposedPathSegment {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ComposedHoldLeg {
     pub leg: ApproachPathLeg,
     pub altitude_feet: f64,
@@ -206,7 +190,6 @@ pub struct ComposedHoldLeg {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "wasm", serde(rename_all = "camelCase"))]
-#[cfg_attr(feature = "ios", derive(uniffi::Record))]
 pub struct ComposedApproachScene {
     pub segments: Vec<ComposedPathSegment>,
     pub hold_legs: Vec<ComposedHoldLeg>,

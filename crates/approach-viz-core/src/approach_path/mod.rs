@@ -1,6 +1,6 @@
 //! Shared approach-path engine: altitude resolution, scene composition,
-//! path geometry assembly, and hold-pattern generation. Consumed by web
-//! (WASM) and iOS (UniFFI).
+//! path geometry assembly, and hold-pattern generation. Consumed by the web
+//! client through WASM.
 
 use std::f64::consts::PI;
 

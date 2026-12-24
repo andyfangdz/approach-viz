@@ -5,12 +5,8 @@
 ## Stack
 
 - Next.js 16 (App Router) + React + TypeScript
-- SwiftUI + MetalKit native iOS app scaffold under `ios/`
-- Composable Architecture + Swift Async Algorithms + Swift Collections on the native iOS side
-- GRDB.swift + Nuke + SwiftUI Introspect on the native iOS/macOS side
 - react-three-fiber (3D scene)
 - SQLite (build-time approach/airspace/minimums data)
-- UniFFI bridge from `crates/approach-viz-core` into Swift
 - Rust / Axum / Tokio (shared runtime service for MRMS weather + ADS-B traffic APIs, `grib` crate for GRIB2 decoding)
 - AWS SNS/SQS (event-driven MRMS scan ingestion)
 - Datadog `dd-trace` (Next.js server tracing) + browser RUM + Rust runtime OTLP tracing
@@ -53,7 +49,7 @@ wasm-pack --version
 
 ```
 Cargo.toml                          # workspace root (resolver v2)
-crates/approach-viz-core/           # shared core — native + wasm
+crates/approach-viz-core/           # shared core — runtime + wasm
 services/runtime-rs/                # Axum runtime service — native only
 packages/approach-viz-core-wasm/    # wasm-pack output (generated)
 ```
@@ -64,7 +60,7 @@ packages/approach-viz-core-wasm/    # wasm-pack output (generated)
 ### Building Rust / WASM
 
 ```sh
-# WASM — builds core crate, copies .wasm + .js to public/
+# WASM — builds core crate, copies .wasm to public/
 npm run build:wasm
 
 # Native workspace check
@@ -86,19 +82,6 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
-
-## Native iOS App
-
-The repository now includes a native iOS rewrite foundation in [`ios/`](ios/) built with SwiftUI + MetalKit, plus a native macOS target that reuses the same shell and renderer.
-
-- The scene is edge-to-edge Metal with an in-scene header chip and FAB-driven SwiftUI selector/layers/options/debug panels (no airport sidebar, no FloatingPanel)
-- Bundled `approach-viz.sqlite` plus `public/data/approach-db/approaches.json` feed airport/approach selection and vertical-profile extras (minimums, VDA, parsed missed-climb)
-- Metal rendering covers Terrarium terrain, Class B/C/D airspace, runways, waypoints, shared-Rust approach/hold geometry, live ADS-B traffic, and optional MRMS weather (volume, echo tops, vertical slice, altitude guides)
-- Web and native share one Rust approach-path engine and one traffic merge/render engine from `crates/approach-viz-core`; web calls them through WASM and iOS/macOS through UniFFI
-- Native shell state is driven by a TCA root reducer (`ios/ApproachViz/App/AppFeature.swift`)
-- `npm run build:ios` regenerates the bridge xcframework and Xcode project via XcodeGen; simulator builds are `arm64`-only
-
-Current limitation: camera/framing parity with the web renderer is still incomplete, and the native apps do not yet draw the web-only surface mosaic or published-obstacles layers. The old RealityKit renderer has been removed.
 
 ## Features
 
@@ -205,9 +188,6 @@ npm run prepare-data       # download + build (combined)
 npm run dev                # dev server (with Datadog tracing)
 npm run build              # production build (also refreshes data)
 npm run start              # run production server
-npm run build:ios          # generate UniFFI bridge + Xcode project
-npm run test:ios           # simulator build + test verification for native iOS app (uses -skipMacroValidation, turns off explicit module builds, and filters the remaining known upstream App Intents package warning line)
-npm run open:ios           # generate and open the Xcode project
 
 # Quality
 npm run lint               # lint with ESLint

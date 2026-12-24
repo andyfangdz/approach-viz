@@ -282,7 +282,7 @@ export default function OverviewClient() {
         </h1>
         <p className="ov-lede">
           How ApproachViz turns FAA procedure data, NOAA radar mosaics and live ADS-B into a 3D
-          approach picture — <strong>one Rust engine</strong>, three build targets, and clients that
+          approach picture — <strong>one Rust engine</strong>, two build targets, and clients that
           keep every heavy computation off the UI thread.
         </p>
         <div className="ov-hero-meta">
@@ -290,8 +290,7 @@ export default function OverviewClient() {
             'Next.js 16',
             'React Three Fiber',
             'Rust workspace',
-            'WASM + UniFFI',
-            'SwiftUI + Metal',
+            'WASM',
             'FlatBuffers wire',
             'AWS SNS/SQS',
             'SQLite'

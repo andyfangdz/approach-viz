@@ -1,7 +1,7 @@
 'use client';
 
 import type { CSSProperties } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Approach } from '@/lib/cifp/parser';
 import { pickDefaultApproachForAirport } from '@/app/default-selections';
 import {
@@ -223,12 +223,9 @@ export function AppClient({
     }));
   }
   const [shorelineStatus, setShorelineStatus] = useState<ShorelineStatus>('loading');
-  const patchScopeSettings = useCallback(
-    (patch: Partial<TraconScopeSettings>) =>
-      setScopeSettings((current) => ({ ...current, ...patch })),
-    []
-  );
-  const handlePlaceRings = useCallback((center: readonly [number, number]) => {
+  const patchScopeSettings = (patch: Partial<TraconScopeSettings>) =>
+    setScopeSettings((current) => ({ ...current, ...patch }));
+  const handlePlaceRings = (center: readonly [number, number]) => {
     setScopeSettings((current) => ({
       ...current,
       ringCenter: center,
@@ -238,11 +235,9 @@ export function AppClient({
         ? current.brightness
         : { ...current.brightness, rings: 15 }
     }));
-  }, []);
-  const handleScopeRangeChange = useCallback(
-    (rangeNm: number) => patchScopeSettings({ rangeNm: clampRange(rangeNm) }),
-    [patchScopeSettings]
-  );
+  };
+  const handleScopeRangeChange = (rangeNm: number) =>
+    patchScopeSettings({ rangeNm: clampRange(rangeNm) });
   const { serviceWorkerDebug } = useServiceWorkerDebug(sceneData.cycleInfo?.dtppCycle);
 
   useUrlSync({
@@ -282,7 +277,7 @@ export function AppClient({
 
   const airport = sceneData.airport;
   const menuPortalTarget = globalThis.document === undefined ? undefined : document.body;
-  const currentApproach = useMemo(() => sceneApproachToRuntimeApproach(sceneData), [sceneData]);
+  const currentApproach = sceneApproachToRuntimeApproach(sceneData);
   const contextApproach = useMemo<Approach | null>(() => {
     if (currentApproach) return currentApproach;
     if (!airport) return null;
@@ -296,7 +291,7 @@ export function AppClient({
       missedLegs: []
     };
   }, [currentApproach, airport, selectedApproach]);
-  const waypoints = useMemo(() => sceneWaypointsToMap(sceneData), [sceneData]);
+  const waypoints = sceneWaypointsToMap(sceneData);
 
   const effectiveAirportOptions: SelectOption[] = useMemo(() => {
     if (selection.airportOptions.length > 0) {
@@ -318,24 +313,18 @@ export function AppClient({
     ];
   }, [selection.airportOptions, airport]);
 
-  const approachOptions: SelectOption[] = useMemo(
-    () =>
-      sceneData.approaches.map((approach) => ({
-        value: approach.procedureId,
-        label: formatApproachLabel(approach),
-        searchText:
-          `${approach.procedureId} ${approach.type} ${approach.runway} ${approach.source} ${approach.sourceCycle || ''} ${approach.externalApproachName || ''}`.toLowerCase(),
-        source: approach.source,
-        sourceCycle: approach.sourceCycle,
-        externalApproachName: approach.externalApproachName
-      })),
-    [sceneData.approaches]
-  );
+  const approachOptions: SelectOption[] = sceneData.approaches.map((approach) => ({
+    value: approach.procedureId,
+    label: formatApproachLabel(approach),
+    searchText:
+      `${approach.procedureId} ${approach.type} ${approach.runway} ${approach.source} ${approach.sourceCycle || ''} ${approach.externalApproachName || ''}`.toLowerCase(),
+    source: approach.source,
+    sourceCycle: approach.sourceCycle,
+    externalApproachName: approach.externalApproachName
+  }));
 
-  const selectedAirportOption = useMemo(
-    () => effectiveAirportOptions.find((option) => option.value === selectedAirport) ?? null,
-    [effectiveAirportOptions, selectedAirport]
-  );
+  const selectedAirportOption =
+    effectiveAirportOptions.find((option) => option.value === selectedAirport) ?? null;
 
   const selectedApproachOption = useMemo(
     () => approachOptions.find((option) => option.value === selectedApproach) ?? null,

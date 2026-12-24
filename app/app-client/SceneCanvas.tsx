@@ -1,5 +1,5 @@
 import type { AirspaceFeature } from '@/lib/types';
-import { Suspense, memo, useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { Suspense, memo, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ArcballControls, Html, MapControls, OrbitControls } from '@react-three/drei';
 import type {
@@ -422,15 +422,15 @@ export const SceneCanvas = memo(function SceneCanvas({
   const nexradShowAltitudeGuides = layers.guides;
   const nexradCrossSectionEnabled = layers.slice;
   const controlsRef = useRef<RecenterControlsApi | null>(null);
-  const handleOrbitControlsRef = useCallback((controls: OrbitControlsImpl | null) => {
+  const handleOrbitControlsRef = (controls: OrbitControlsImpl | null) => {
     controlsRef.current = controls;
-  }, []);
-  const handleMapControlsRef = useCallback((controls: MapControlsImpl | null) => {
+  };
+  const handleMapControlsRef = (controls: MapControlsImpl | null) => {
     controlsRef.current = controls;
-  }, []);
-  const handleArcballControlsRef = useCallback((controls: ArcballControlsImpl | null) => {
+  };
+  const handleArcballControlsRef = (controls: ArcballControlsImpl | null) => {
     controlsRef.current = controls;
-  }, []);
+  };
   // The TRACON view is centered on the facility rather than the selected
   // airport, and replaces the ground surface with its scope backdrop.
   const isTracon = viewMode === 'tracon';
@@ -492,10 +492,7 @@ export const SceneCanvas = memo(function SceneCanvas({
   const showTerrainSurface = !isTracon && surfaceMode === 'terrain' && !showFlatPlateSurface;
   const showChartMapSurface = !isTracon && surfaceMode === 'map';
   const showTiledSurface = isTiledSurface;
-  const chartOverlay = useMemo(
-    () => (surfaceMode === '3dmap' ? { chartType, radiusNm: terrainRadiusNm } : null),
-    [surfaceMode, chartType, terrainRadiusNm]
-  );
+  const chartOverlay = surfaceMode === '3dmap' ? { chartType, radiusNm: terrainRadiusNm } : null;
 
   return (
     <Canvas

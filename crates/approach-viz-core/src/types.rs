@@ -49,6 +49,28 @@ pub enum DeclutterMode {
     High,
 }
 
+impl PhaseMode {
+    /// Decodes the bridge wire value: 1 is surface; anything else is altitude.
+    pub fn from_wire(value: u8) -> Self {
+        match value {
+            1 => Self::Surface,
+            _ => Self::Altitude,
+        }
+    }
+}
+
+impl DeclutterMode {
+    /// Decodes the bridge wire value: 1 low, 2 mid, 3 high; anything else is all.
+    pub fn from_wire(value: u8) -> Self {
+        match value {
+            1 => Self::Low,
+            2 => Self::Mid,
+            3 => Self::High,
+            _ => Self::All,
+        }
+    }
+}
+
 /// Prepared volume output (mirrors TS NexradPreparedVolumeData).
 #[derive(Debug, Clone)]
 pub struct PreparedVolume {

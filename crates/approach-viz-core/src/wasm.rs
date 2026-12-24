@@ -66,16 +66,8 @@ pub fn decode_and_prepare_mrms(
         crate::mrms_preprocess::FbVolumeView::new(&fb).map_err(|e| JsValue::from_str(&e))?;
 
     // 2. Prepare (generic — uses FbVolumeView for zero-copy reads)
-    let pm = match phase_mode {
-        1 => crate::types::PhaseMode::Surface,
-        _ => crate::types::PhaseMode::Altitude,
-    };
-    let dm = match declutter_mode {
-        1 => crate::types::DeclutterMode::Low,
-        2 => crate::types::DeclutterMode::Mid,
-        3 => crate::types::DeclutterMode::High,
-        _ => crate::types::DeclutterMode::All,
-    };
+    let pm = crate::types::PhaseMode::from_wire(phase_mode);
+    let dm = crate::types::DeclutterMode::from_wire(declutter_mode);
 
     let prepared = crate::mrms_preprocess::prepare_volume(
         &vol_view, min_dbz_tenths, pm, dm, apply_earth_curvature, ref_lat,
