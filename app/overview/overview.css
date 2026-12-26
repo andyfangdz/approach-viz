@@ -4,6 +4,35 @@
    hidden, touch-action none), so this page scrolls itself.
    ============================================================ */
 
+/* Metric-adjusted Arial fallbacks for the self-hosted fonts in page.tsx,
+   with the values next/font/google computed for these families. */
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local(Arial);
+  ascent-override: 130.73%;
+  descent-override: 26.15%;
+  line-gap-override: 0%;
+  size-adjust: 76.49%;
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono Fallback';
+  src: local(Arial);
+  ascent-override: 76.16%;
+  descent-override: 20.43%;
+  line-gap-override: 0%;
+  size-adjust: 134.59%;
+}
+
+@font-face {
+  font-family: 'Space Grotesk Fallback';
+  src: local(Arial);
+  ascent-override: 89.71%;
+  descent-override: 26.62%;
+  line-gap-override: 0%;
+  size-adjust: 109.69%;
+}
+
 .ov-root {
   --ov-bg: #07070f;
   --ov-bg-raise: #0d0d1a;
