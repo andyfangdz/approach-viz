@@ -13,6 +13,21 @@ fn js_err<E: std::fmt::Display>(context: &str, error: E) -> JsValue {
     JsValue::from_str(&format!("{context}: {error}"))
 }
 
+/// Build a JS object from `"key": value` pairs, setting properties in order.
+/// Each value is converted with `JsValue::from`.
+macro_rules! js_object {
+    ($($key:literal : $value:expr),* $(,)?) => {{
+        let obj = js_sys::Object::new();
+        $(set_prop(&obj, $key, &JsValue::from($value))?;)*
+        obj
+    }};
+}
+
+/// Convert an optional value to a JS value, or `null` when absent.
+fn or_null<T: Into<JsValue>>(value: Option<T>) -> JsValue {
+    value.map_or(JsValue::NULL, Into::into)
+}
+
 // ---------------------------------------------------------------------------
 // MRMS Decode + Prepare + Cross-Section (single boundary crossing)
 // ---------------------------------------------------------------------------
@@ -101,65 +116,49 @@ pub fn decode_and_prepare_mrms(
     let root = js_sys::Object::new();
 
     // -- raymarch volume texture (RG8 page table + brick pool + placement + guide extents) --
-    match &texture {
-        None => {
-            set_prop(&root, "volumeTexture", &JsValue::NULL)?;
-        }
-        Some(tex) => {
-            let tex_obj = js_sys::Object::new();
-            set_prop(&tex_obj, "width", &JsValue::from(tex.width))?;
-            set_prop(&tex_obj, "height", &JsValue::from(tex.height))?;
-            set_prop(&tex_obj, "depth", &JsValue::from(tex.depth))?;
-            set_prop(&tex_obj, "originXNm", &JsValue::from(tex.origin_x_nm))?;
-            set_prop(&tex_obj, "originZNm", &JsValue::from(tex.origin_z_nm))?;
-            set_prop(&tex_obj, "cellSizeXNm", &JsValue::from(tex.cell_size_x_nm))?;
-            set_prop(&tex_obj, "cellSizeZNm", &JsValue::from(tex.cell_size_z_nm))?;
-            set_prop(&tex_obj, "baseFeet", &JsValue::from(tex.base_feet))?;
-            set_prop(&tex_obj, "binSizeFeet", &JsValue::from(tex.bin_size_feet))?;
-            set_prop(&tex_obj, "coarsenX", &JsValue::from(tex.coarsen_x))?;
-            set_prop(&tex_obj, "coarsenZ", &JsValue::from(tex.coarsen_z))?;
-            set_prop(&tex_obj, "pageWidth", &JsValue::from(tex.page_width))?;
-            set_prop(&tex_obj, "pageHeight", &JsValue::from(tex.page_height))?;
-            set_prop(&tex_obj, "pageDepth", &JsValue::from(tex.page_depth))?;
-            set_prop(
-                &tex_obj,
-                "pageTable",
-                &js_sys::Uint8Array::from(&tex.page_table[..]).into(),
-            )?;
-            set_prop(&tex_obj, "brickCount", &JsValue::from(tex.brick_count))?;
-            set_prop(&tex_obj, "poolBricksX", &JsValue::from(tex.pool_bricks_x))?;
-            set_prop(&tex_obj, "poolBricksY", &JsValue::from(tex.pool_bricks_y))?;
-            set_prop(&tex_obj, "poolBricksZ", &JsValue::from(tex.pool_bricks_z))?;
-            set_prop(&tex_obj, "pool", &js_sys::Uint8Array::from(&tex.pool[..]).into())?;
-            set_prop(&tex_obj, "filledTexelCount", &JsValue::from(tex.filled_texel_count))?;
-            set_prop(
-                &tex_obj,
-                "renderedVoxelCount",
-                &JsValue::from(prepared.declutter_count as u32),
-            )?;
-            set_prop(&tex_obj, "maxAbsXNm", &JsValue::from(tex.max_abs_x_nm))?;
-            set_prop(&tex_obj, "maxAbsZNm", &JsValue::from(tex.max_abs_z_nm))?;
-            set_prop(&tex_obj, "maxCorrectedTopFeet", &JsValue::from(tex.max_corrected_top_feet))?;
-            set_prop(&root, "volumeTexture", &tex_obj.into())?;
-        }
-    }
+    let volume_texture = texture.as_ref().map(|tex| -> Result<_, JsValue> {
+        Ok(js_object! {
+            "width": tex.width,
+            "height": tex.height,
+            "depth": tex.depth,
+            "originXNm": tex.origin_x_nm,
+            "originZNm": tex.origin_z_nm,
+            "cellSizeXNm": tex.cell_size_x_nm,
+            "cellSizeZNm": tex.cell_size_z_nm,
+            "baseFeet": tex.base_feet,
+            "binSizeFeet": tex.bin_size_feet,
+            "coarsenX": tex.coarsen_x,
+            "coarsenZ": tex.coarsen_z,
+            "pageWidth": tex.page_width,
+            "pageHeight": tex.page_height,
+            "pageDepth": tex.page_depth,
+            "pageTable": js_sys::Uint8Array::from(&tex.page_table[..]),
+            "brickCount": tex.brick_count,
+            "poolBricksX": tex.pool_bricks_x,
+            "poolBricksY": tex.pool_bricks_y,
+            "poolBricksZ": tex.pool_bricks_z,
+            "pool": js_sys::Uint8Array::from(&tex.pool[..]),
+            "filledTexelCount": tex.filled_texel_count,
+            "renderedVoxelCount": prepared.declutter_count as u32,
+            "maxAbsXNm": tex.max_abs_x_nm,
+            "maxAbsZNm": tex.max_abs_z_nm,
+            "maxCorrectedTopFeet": tex.max_corrected_top_feet,
+        })
+    });
+    set_prop(&root, "volumeTexture", &or_null(volume_texture.transpose()?))?;
 
     // -- cross-section --
-    match &cross_section {
-        None => {
-            set_prop(&root, "crossSection", &JsValue::NULL)?;
-        }
-        Some(cs) => {
-            let cs_obj = js_sys::Object::new();
-            set_prop(&cs_obj, "binsX", &JsValue::from(cs.bins_x as u32))?;
-            set_prop(&cs_obj, "binsY", &JsValue::from(cs.bins_y as u32))?;
-            set_prop(&cs_obj, "grid", &js_sys::Float32Array::from(&cs.grid[..]).into())?;
-            set_prop(&cs_obj, "phaseGrid", &js_sys::Int8Array::from(&cs.phase_grid[..]).into())?;
-            set_prop(&cs_obj, "topEnvelopeFeet", &js_sys::Float32Array::from(&cs.top_envelope_feet[..]).into())?;
-            set_prop(&cs_obj, "maxTopFeet", &JsValue::from(cs.max_top_feet))?;
-            set_prop(&root, "crossSection", &cs_obj.into())?;
-        }
-    }
+    let cross_section = cross_section.as_ref().map(|cs| -> Result<_, JsValue> {
+        Ok(js_object! {
+            "binsX": cs.bins_x as u32,
+            "binsY": cs.bins_y as u32,
+            "grid": js_sys::Float32Array::from(&cs.grid[..]),
+            "phaseGrid": js_sys::Int8Array::from(&cs.phase_grid[..]),
+            "topEnvelopeFeet": js_sys::Float32Array::from(&cs.top_envelope_feet[..]),
+            "maxTopFeet": cs.max_top_feet,
+        })
+    });
+    set_prop(&root, "crossSection", &or_null(cross_section.transpose()?))?;
 
     // -- ground reflectivity raster (column max, or lowest echo) --
     let composite = if include_composite {
@@ -179,52 +178,39 @@ pub fn decode_and_prepare_mrms(
     } else {
         None
     };
-    match &composite {
-        None => {
-            set_prop(&root, "composite", &JsValue::NULL)?;
-        }
-        Some(surface) => {
-            let obj = js_sys::Object::new();
-            set_prop(&obj, "width", &JsValue::from(surface.width))?;
-            set_prop(&obj, "height", &JsValue::from(surface.height))?;
-            set_prop(&obj, "originXNm", &JsValue::from(surface.origin_x_nm))?;
-            set_prop(&obj, "originZNm", &JsValue::from(surface.origin_z_nm))?;
-            set_prop(&obj, "cellSizeXNm", &JsValue::from(surface.cell_size_x_nm))?;
-            set_prop(&obj, "cellSizeZNm", &JsValue::from(surface.cell_size_z_nm))?;
-            set_prop(&obj, "dbzTenths", &js_sys::Int16Array::from(&surface.dbz_tenths[..]).into())?;
-            set_prop(&obj, "phaseCode", &js_sys::Uint8Array::from(&surface.phase_code[..]).into())?;
-            set_prop(&obj, "filledCellCount", &JsValue::from(surface.filled_cell_count))?;
-            set_prop(&obj, "maxDbzTenths", &JsValue::from(surface.max_dbz_tenths))?;
-            set_prop(&root, "composite", &obj.into())?;
-        }
-    }
+    let composite = composite.as_ref().map(|surface| -> Result<_, JsValue> {
+        Ok(js_object! {
+            "width": surface.width,
+            "height": surface.height,
+            "originXNm": surface.origin_x_nm,
+            "originZNm": surface.origin_z_nm,
+            "cellSizeXNm": surface.cell_size_x_nm,
+            "cellSizeZNm": surface.cell_size_z_nm,
+            "dbzTenths": js_sys::Int16Array::from(&surface.dbz_tenths[..]),
+            "phaseCode": js_sys::Uint8Array::from(&surface.phase_code[..]),
+            "filledCellCount": surface.filled_cell_count,
+            "maxDbzTenths": surface.max_dbz_tenths,
+        })
+    });
+    set_prop(&root, "composite", &or_null(composite.transpose()?))?;
 
     // -- volume payload — metadata read directly from the FB root. The raw
     //    positional/size columns are not emitted: rendering consumes the
     //    joined `renderVolume` columns instead.
-    let vp_obj = js_sys::Object::new();
-    let brick_count = fb.brick_count() as usize;
-
-    set_prop(&vp_obj, "voxelCount", &JsValue::from(brick_count as u32))?;
-    set_prop(&vp_obj, "generatedAtMs", &JsValue::from(fb.generated_at_ms() as f64))?;
-    set_prop(&vp_obj, "scanTimeMs", &JsValue::from(fb.scan_time_ms() as f64))?;
-    set_prop(&vp_obj, "layerCount", &JsValue::from(fb.layer_count()))?;
-
-    // layer_voxel_counts — small array, collect from FB vector
     let lvc: Vec<u32> = fb.layer_voxel_counts()
         .map(|v| v.iter().collect())
         .unwrap_or_default();
-    set_prop(&vp_obj, "layerVoxelCounts", &js_sys::Uint32Array::from(&lvc[..]).into())?;
-
     // Phase code — u8 column maps straight onto the FB buffer bytes. Kept at
     // full payload length so the worker's debug phase tally covers every
     // voxel, not just the rendered subset.
-    set_prop(
-        &vp_obj,
-        "phaseCode",
-        &js_sys::Uint8Array::from(vol_view.phase.bytes()).into(),
-    )?;
-
+    let vp_obj = js_object! {
+        "voxelCount": fb.brick_count(),
+        "generatedAtMs": fb.generated_at_ms() as f64,
+        "scanTimeMs": fb.scan_time_ms() as f64,
+        "layerCount": fb.layer_count(),
+        "layerVoxelCounts": js_sys::Uint32Array::from(&lvc[..]),
+        "phaseCode": js_sys::Uint8Array::from(vol_view.phase.bytes()),
+    };
     set_prop(&root, "volumePayload", &vp_obj.into())?;
 
     Ok(root.into())
@@ -243,22 +229,14 @@ fn echo_top_soa_to_js(
     footprint_x_nm: f32,
     footprint_y_nm: f32,
 ) -> Result<JsValue, JsValue> {
-    let obj = js_sys::Object::new();
-    set_prop(&obj, "count", &JsValue::from(count as u32))?;
-    set_prop(&obj, "x", &js_sys::Float32Array::from(x).into())?;
-    set_prop(&obj, "z", &js_sys::Float32Array::from(z).into())?;
-    set_prop(&obj, "yBase", &js_sys::Float32Array::from(y_base).into())?;
-    set_prop(
-        &obj,
-        "footprintXNm",
-        &JsValue::from_f64(footprint_x_nm as f64),
-    )?;
-    set_prop(
-        &obj,
-        "footprintYNm",
-        &JsValue::from_f64(footprint_y_nm as f64),
-    )?;
-
+    let obj = js_object! {
+        "count": count as u32,
+        "x": js_sys::Float32Array::from(x),
+        "z": js_sys::Float32Array::from(z),
+        "yBase": js_sys::Float32Array::from(y_base),
+        "footprintXNm": footprint_x_nm as f64,
+        "footprintYNm": footprint_y_nm as f64,
+    };
     Ok(obj.into())
 }
 
@@ -288,31 +266,22 @@ pub fn decode_and_prepare_echo_top(
     let s =
         crate::mrms_preprocess::prepare_echo_top_surfaces(&et_view, apply_earth_curvature, ref_lat);
 
-    let root = js_sys::Object::new();
-    set_prop(
-        &root,
-        "top18",
-        &echo_top_soa_to_js(s.count18, &s.x18, &s.z18, &s.y_base18, s.footprint_x_nm, s.footprint_y_nm)?,
-    )?;
-    set_prop(
-        &root,
-        "top30",
-        &echo_top_soa_to_js(s.count30, &s.x30, &s.z30, &s.y_base30, s.footprint_x_nm, s.footprint_y_nm)?,
-    )?;
-    set_prop(
-        &root,
-        "top50",
-        &echo_top_soa_to_js(s.count50, &s.x50, &s.z50, &s.y_base50, s.footprint_x_nm, s.footprint_y_nm)?,
-    )?;
-
+    let fx = s.footprint_x_nm;
+    let fy = s.footprint_y_nm;
     // Summary metadata — read directly from FB root (no owned decode).
-    let summary_obj = js_sys::Object::new();
-    set_prop(&summary_obj, "sourceCellCount", &JsValue::from(fb.source_cell_count()))?;
-    set_prop(&summary_obj, "maxTop18Feet", &option_u16_to_js(fb.max_top18_feet()))?;
-    set_prop(&summary_obj, "maxTop30Feet", &option_u16_to_js(fb.max_top30_feet()))?;
-    set_prop(&summary_obj, "maxTop50Feet", &option_u16_to_js(fb.max_top50_feet()))?;
-    set_prop(&summary_obj, "maxTop60Feet", &option_u16_to_js(fb.max_top60_feet()))?;
-    set_prop(&root, "summary", &summary_obj.into())?;
+    let summary_obj = js_object! {
+        "sourceCellCount": fb.source_cell_count(),
+        "maxTop18Feet": option_u16_to_js(fb.max_top18_feet()),
+        "maxTop30Feet": option_u16_to_js(fb.max_top30_feet()),
+        "maxTop50Feet": option_u16_to_js(fb.max_top50_feet()),
+        "maxTop60Feet": option_u16_to_js(fb.max_top60_feet()),
+    };
+    let root = js_object! {
+        "top18": echo_top_soa_to_js(s.count18, &s.x18, &s.z18, &s.y_base18, fx, fy)?,
+        "top30": echo_top_soa_to_js(s.count30, &s.x30, &s.z30, &s.y_base30, fx, fy)?,
+        "top50": echo_top_soa_to_js(s.count50, &s.x50, &s.z50, &s.y_base50, fx, fy)?,
+        "summary": summary_obj,
+    };
 
     Ok(root.into())
 }
@@ -410,25 +379,15 @@ impl WasmTrafficState {
             .merge(&ac_view, now_ms_i64, history_minutes, hide_ground, &backfill_history);
 
         // Read metadata directly from FB.
-        let obj = js_sys::Object::new();
-        set_prop(&obj, "trackCount", &JsValue::from(self.inner.track_count() as u32))?;
-        set_prop(&obj, "fetchedAtMs", &JsValue::from(fb.fetched_at_ms() as f64))?;
-        set_prop(
-            &obj,
-            "source",
-            &match fb.source() {
-                Some(s) => JsValue::from_str(s),
-                None => JsValue::NULL,
-            },
-        )?;
-        let error_val = if fb.flags() & 1 != 0 {
-            fb.error().map(|s| JsValue::from_str(s)).unwrap_or(JsValue::NULL)
-        } else {
-            JsValue::NULL
+        let error = if fb.flags() & 1 != 0 { fb.error() } else { None };
+        let obj = js_object! {
+            "trackCount": self.inner.track_count() as u32,
+            "fetchedAtMs": fb.fetched_at_ms() as f64,
+            "source": or_null(fb.source()),
+            "error": or_null(error),
+            "trackedHexes": tracked_hexes,
+            "returnedHistoryHexes": returned_history_hexes,
         };
-        set_prop(&obj, "error", &error_val)?;
-        set_prop(&obj, "trackedHexes", &tracked_hexes)?;
-        set_prop(&obj, "returnedHistoryHexes", &returned_history_hexes)?;
 
         Ok(obj.into())
     }
@@ -444,9 +403,7 @@ impl WasmTrafficState {
     ) -> Result<JsValue, JsValue> {
         self.inner.recompute(now_ms as i64, history_minutes, hide_ground);
 
-        let obj = js_sys::Object::new();
-        set_prop(&obj, "trackCount", &JsValue::from(self.inner.track_count() as u32))?;
-        Ok(obj.into())
+        Ok(js_object! { "trackCount": self.inner.track_count() as u32 }.into())
     }
 
     /// Build render-ready tracks projected to scene coordinates (SoA return).
@@ -531,28 +488,23 @@ impl WasmTrafficState {
             point_offset += rt.trail_points.len() as u32;
 
             hexes.set(i as u32, JsValue::from_str(&rt.hex));
-            callsign_labels.set(
-                i as u32,
-                match &rt.callsign_label {
-                    Some(s) => JsValue::from_str(s),
-                    None => JsValue::NULL,
-                },
-            );
+            callsign_labels.set(i as u32, or_null(rt.callsign_label.as_deref()));
         }
 
-        let obj = js_sys::Object::new();
-        set_prop(&obj, "trackCount", &JsValue::from(track_count as u32))?;
-        set_prop(&obj, "markerPositions", &js_sys::Float32Array::from(&marker_positions[..]).into())?;
-        set_prop(&obj, "headingDeg", &js_sys::Float32Array::from(&heading_deg[..]).into())?;
-        set_prop(&obj, "altitudeFeet", &js_sys::Float32Array::from(&altitude_feet[..]).into())?;
-        set_prop(&obj, "groundSpeedKt", &js_sys::Float32Array::from(&ground_speed_kt[..]).into())?;
-        set_prop(&obj, "flags", &js_sys::Uint8Array::from(&flags[..]).into())?;
-        set_prop(&obj, "trailPointsFlat", &js_sys::Float32Array::from(&trail_points_flat[..]).into())?;
-        set_prop(&obj, "trailOffsets", &js_sys::Uint32Array::from(&trail_offsets[..]).into())?;
-        set_prop(&obj, "trailCounts", &js_sys::Uint32Array::from(&trail_counts[..]).into())?;
-        set_prop(&obj, "hexes", &hexes.into())?;
-        set_prop(&obj, "callsignLabels", &callsign_labels.into())?;
-        set_prop(&obj, "hash", &JsValue::from(hash as f64))?;
+        let obj = js_object! {
+            "trackCount": track_count as u32,
+            "markerPositions": js_sys::Float32Array::from(&marker_positions[..]),
+            "headingDeg": js_sys::Float32Array::from(&heading_deg[..]),
+            "altitudeFeet": js_sys::Float32Array::from(&altitude_feet[..]),
+            "groundSpeedKt": js_sys::Float32Array::from(&ground_speed_kt[..]),
+            "flags": js_sys::Uint8Array::from(&flags[..]),
+            "trailPointsFlat": js_sys::Float32Array::from(&trail_points_flat[..]),
+            "trailOffsets": js_sys::Uint32Array::from(&trail_offsets[..]),
+            "trailCounts": js_sys::Uint32Array::from(&trail_counts[..]),
+            "hexes": hexes,
+            "callsignLabels": callsign_labels,
+            "hash": hash as f64,
+        };
 
         Ok(obj.into())
     }
