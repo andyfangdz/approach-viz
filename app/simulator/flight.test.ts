@@ -15,6 +15,7 @@ import {
 import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import { airAngle, speeds } from './instruments/scales';
 import { Playback, type Start, type Update, type Instruments, type Report } from './flight';
+import { FlightWorker } from './flight.worker';
 import { Session } from './session';
 import { plateProjection } from './projection';
 import { latLonToLocal } from '../scene/approach-path/coordinates';
@@ -796,6 +797,10 @@ test('GPS GP capability and lateral scaling return after switching NAV 1 back fr
     const radio: Instruments = flight.snapshot();
     assert.equal(radio.panel?.source, 'LOC');
     assert.equal(radio.panel?.glide, 'GS');
+    assert.deepEqual(radio.gps?.needle, start.needle);
+    assert.equal(radio.needle?.phase, '');
+    assert.equal(radio.service, 'GS');
+    assert.deepEqual(radio.nav2, start.nav2);
     flight.control('ToggleSource');
     const gpsAgain: Instruments = flight.snapshot();
     assert.equal(gpsAgain.panel?.glide, 'GP');
@@ -847,5 +852,122 @@ test('worker DG vectors and the approach to tower frequency change on KTEB I06-Z
     assert.match(clearance.transmission!.readback.spoken, /Runway six, cleared to land/);
   } finally {
     flight.free();
+  }
+});
+
+test('worker keeps the loaded route behind VLOC, applies OBS course and rejects unavailable GPS', async () => {
+  const input = procedure();
+  const worker = new FlightWorker();
+  const controller = { unit: 'Kap140', approach: 'RNAV' } as const;
+  await assert.rejects(
+    worker.start({ ...input, controller, gpsInstalled: false }),
+    /GPS NAV is required/
+  );
+  const first = await worker.start({ ...input, controller });
+  assert.equal(first.gps?.fix, 'LEESY');
+  assert.equal(first.gps?.fromFix, 'VINGS');
+  assert.deepEqual(first.gps?.needle, first.needle);
+  assert.ok(Math.abs((first.gps.distanceNm! * 3600) / first.tasKt - first.gps.eteS!) < 0.001);
+  assert.equal(worker.command({ type: 'control', action: 'NAV' }).panel?.coupled, 'NAV');
+  const vloc = worker.command({ type: 'control', action: 'ToggleSource' });
+  assert.equal(vloc.panel?.coupled, undefined);
+  assert.equal(vloc.needle?.flag, 'NAV signal unavailable');
+  assert.deepEqual(vloc.gps?.needle, first.gps.needle);
+  assert.match(worker.command({ type: 'control', action: 'OBS' }).inputError!, /requires GPS/);
+  worker.command({ type: 'control', action: 'ToggleSource' });
+  assert.equal(worker.command({ type: 'control', action: 'OBS' }).gps?.obs, true);
+  const obs = worker.command({ type: 'control', action: { Course: 85 } });
+  assert.equal(obs.needle?.courseDeg, 85);
+  assert.equal(obs.gps?.fix, first.gps.fix);
+  const turned = worker.command({ type: 'control', action: { Radio: [0, { Obs: 5 }] } });
+  assert.equal(turned.gps?.needle.courseDeg, 90);
+  assert.deepEqual(turned.needle, turned.gps?.needle);
+  assert.equal(displayData(turned).course, 90);
+  assert.deepEqual(turned.nav2, first.nav2);
+  assert.match(
+    worker.command({ type: 'control', action: 'ToggleSource' }).inputError!,
+    /Cancel OBS/
+  );
+  assert.equal(obs.inputError, undefined);
+  assert.deepEqual(worker.command({ type: 'control', action: 'OBS' }).needle, first.needle);
+  worker.command({ type: 'end' });
+  const conventional = new FlightWorker();
+  const radio = await conventional.start({
+    ...ktebIls(),
+    altitudeFt: 2000,
+    controller: { ...controller, approach: 'ILS' },
+    gpsInstalled: false,
+    flyMissed: false
+  });
+  assert.equal(radio.gps, undefined);
+  assert.equal(radio.panel?.source, 'LOC');
+  assert.doesNotMatch(
+    renderToStaticMarkup(createElement(Autopilot, { flight: radio, session: new Session() })),
+    /Switch CDI source/
+  );
+  assert.match(
+    conventional.command({ type: 'control', action: 'ToggleSource' }).inputError!,
+    /not installed/
+  );
+  conventional.command({ type: 'end' });
+});
+
+test('KTEB worker tracks the extended FAF course, captures GP and requires SUSP release', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const worker = new FlightWorker();
+  const parsed = parseCIFP(
+    readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
+  );
+  const missedLegs = parsed.approaches
+    .get('KTEB')!
+    .find((a) => a.procedureId === 'R06-Y')!.missedLegs;
+  const start = await worker.start({
+    ...procedure(),
+    missedLegs,
+    lesson: true,
+    flyMissed: true,
+    tchFt: 53,
+    altitudeFt: 2000,
+    speedKt: 70,
+    controller: { unit: 'Gfc500', approach: 'RNAV' }
+  });
+  assert.equal(start.gps?.fromFix, 'VTF');
+  assert.equal(start.gps?.fix, 'TORBY');
+  assert.equal(start.gps?.canObs, false);
+  assert.match(worker.command({ type: 'control', action: 'Unsuspend' }).inputError!, /MAP/);
+  worker.command({ type: 'ack', index: 0 });
+  for (const action of [{ Heading: 80 }, { Altitude: 1300 }, 'APR', 'VNAV'] as const)
+    worker.command({ type: 'control', action });
+  worker.command({ type: 'rate', rate: 60 });
+  worker.command({ type: 'run' });
+  try {
+    let captured = false;
+    for (let i = 0; i < 60; i++) {
+      now += 250;
+      const state = worker.command({ type: 'read' });
+      if (state.gps?.suspended) break;
+      if (state.gps?.fix === 'RW06' && state.controls.vertical === 'GP') {
+        captured = true;
+        assert.equal(state.gps.approach, 'LPV');
+        assert.equal(state.gps.mode, 'APR');
+        assert.ok(Math.abs(state.deviationFt!) < 1);
+        assert.equal(state.gps.gpDeviationFt, state.deviationFt);
+      }
+    }
+    assert.ok(captured);
+    const map = worker.command({ type: 'pause' });
+    assert.equal(map.gps?.suspended, true);
+    assert.equal(map.gps?.fix, 'RW06');
+    assert.equal(map.needle?.from, true);
+    assert.equal(map.deviationFt, undefined);
+    const climb = worker.command({ type: 'control', action: 'Unsuspend' });
+    assert.equal(climb.gps?.suspended, false);
+    assert.equal(climb.gps?.mode, 'MAPR');
+    assert.equal(climb.guidance?.kind, 'CA');
+    assert.equal(climb.panel?.coupled, 'NAV');
+    assert.equal(climb.controls.assignedFt, 1000);
+  } finally {
+    worker.command({ type: 'end' });
   }
 });

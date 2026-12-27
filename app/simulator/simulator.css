@@ -231,7 +231,7 @@
     padding: 10px;
   }
   .deck:has(.instruments) .radio {
-    min-height: 52px;
+    min-height: min-content;
     padding: 6px 10px;
   }
   .deck:has(.instruments) .sim-fields {
@@ -308,10 +308,7 @@
     padding: 5px;
     border-radius: 6px;
   }
-  .deck:has(.glass) .avionics {
-    grid-row: 5;
-  }
-  .deck:has(.glass) .autopilot {
+  .deck:has(.glass) :is(.avionics, .autopilot) {
     max-width: 510px;
     width: 100%;
     justify-self: center;
@@ -401,7 +398,7 @@
 .call-info {
   display: flex;
   align-items: baseline;
-  gap: 16px;
+  gap: 3px 10px;
   flex-wrap: wrap;
 }
 .call-info details[open] {

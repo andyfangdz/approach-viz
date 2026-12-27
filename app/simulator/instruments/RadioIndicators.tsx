@@ -172,7 +172,7 @@ export function Cdi({ f, session, index }: { index: number } & Props) {
       <foreignObject x="-93" y="58" width="36" height="36">
         <Encoder
           label={'NAV ' + (index + 1) + ' OBS'}
-          disabled={primary && f.panel?.source === 'GPS'}
+          disabled={primary && f.panel?.source === 'GPS' && !f.gps?.obs}
           turn={(n) => session.send({ type: 'control', action: { Radio: [index, { Obs: n }] } })}
         >
           <span style={{ transform: 'rotate(' + courseDeg + 'deg)' }}>OBS</span>

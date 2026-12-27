@@ -97,7 +97,8 @@ let total = 0,
   completed = 0,
   guided = 0,
   gs = 0,
-  gp = 0;
+  gp = 0,
+  advisoryGp = 0;
 for (const r of db
   .prepare(
     "select airport_id,procedure_id,data_json,lat,lon,mag_var from approaches join airports on airports.id=airport_id where source='cifp'"
@@ -221,6 +222,7 @@ for (const r of db
     completed++;
     if (profileValid) guided++;
     if (vertical === 'GS') gs++;
+    else if (service === 'LNAV+V') advisoryGp++;
     else if (vertical === 'GP') gp++;
     else increment(unavailable, gsError ?? 'Lateral only');
   } finally {
@@ -234,6 +236,7 @@ console.log({
   validatedProfiles: guided,
   gs,
   gp,
+  advisoryGp,
   missed,
   rejected,
   unavailable,

@@ -1,0 +1,81 @@
+.gps-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font:
+    600 16px/1.25 ui-monospace,
+    monospace;
+  background: #080e16;
+  border-radius: 8px;
+  border: 1px solid #354357;
+  padding: 6px 8px;
+  color: #f3f8ff;
+}
+.gps-nav span {
+  display: block;
+  color: #95b2c9;
+  font:
+    600 11px/1.4 ui-monospace,
+    monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.gps-nav .gps-leg,
+.gps-nav button[data-gps='true'] {
+  color: #ff8ce4;
+}
+.gps-nav .gps-phase,
+.gps-nav button[data-gps='false'] {
+  color: #72f7c9;
+}
+.gps-nav .gps-phase {
+  min-width: 9ch;
+  font-size: 14px;
+}
+.gps-nav button {
+  min-height: 42px;
+  font-size: 14px;
+}
+.gps-nav .gps-susp,
+.gps-susp span {
+  color: #ffcf64;
+  border-color: #ffcf64;
+}
+@media (min-width: 901px) {
+  .deck > .gps-nav {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .deck:has(.gps-nav) {
+    gap: 5px 16px;
+  }
+  .deck:has(.gps-nav):not(:has(.glass)) {
+    grid-template-rows: auto auto auto minmax(290px, 1fr) auto;
+  }
+  .deck:has(.gps-nav):not(:has(.glass)) :is(.autopilot, .avionics) {
+    grid-row: 5;
+  }
+  .deck:has(.gps-nav):has(.glass) .autopilot {
+    max-width: 480px;
+  }
+  .deck:has(.gps-nav) .glass > svg {
+    grid-row: 3 / span 5;
+  }
+}
+@media (max-width: 600px), (min-width: 901px) and (max-width: 1170px) {
+  .gps-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    font-size: 14px;
+    text-align: center;
+  }
+  .gps-nav .gps-phase {
+    min-width: 0;
+  }
+}
+
+.autopilot[inert] {
+  opacity: 0.65;
+}

@@ -5,6 +5,7 @@ import { DEFAULT_OPTIONS, restoreOptions } from '../options-state';
 test('stored options round-trip without changing settings', () => {
   const options = {
     ...DEFAULT_OPTIONS,
+    simulator: { ...DEFAULT_OPTIONS.simulator, gpsInstalled: false },
     verticalScale: 7,
     nexradOpacity: 0.45,
     showTrafficCallsigns: true,
@@ -16,6 +17,7 @@ test('stored options round-trip without changing settings', () => {
 test('legacy layers migrate and URL overrides take precedence', () => {
   const options = restoreOptions(
     JSON.stringify({
+      simulator: { dg: false },
       liveTrafficEnabled: false,
       nexradVolumeEnabled: true,
       nexradShowEchoTops: true,
@@ -24,6 +26,7 @@ test('legacy layers migrate and URL overrides take precedence', () => {
     }),
     '?phaseMode=thermo&historyMin=12'
   );
+  assert.equal(options.simulator.gpsInstalled, true);
   assert.equal(options.layers.adsb, false);
   assert.equal(options.layers.mrms, true);
   assert.equal(options.layers.echotops, true);

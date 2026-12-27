@@ -3,7 +3,7 @@ import { ProcedureFlight } from '../../packages/approach-viz-core-wasm/approach_
 import { ensureWasm } from '@/app/scene/shared/wasm-loader';
 import { Playback, type Command, type Instruments, type Start, type Update } from './flight';
 
-class FlightWorker {
+export class FlightWorker {
   private flight?: ProcedureFlight;
   private timer?: ReturnType<typeof setInterval>;
   private inputError?: string;
@@ -70,5 +70,5 @@ class FlightWorker {
   }
 }
 
-export type { FlightWorker };
-Comlink.expose(new FlightWorker());
+// Node exercises the same command handler against the shipped WASM.
+if ('WorkerGlobalScope' in globalThis) Comlink.expose(new FlightWorker());

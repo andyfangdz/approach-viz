@@ -53,7 +53,7 @@ export function displayData(f: Update) {
     gs: Math.hypot(across, along),
     ...navAnnunciation(source, n?.phase),
     glide,
-    noSignal: Boolean(glide && deviation === undefined)
+    noSignal: Boolean(glide && deviation === undefined && (glide === 'GS' || f.gps?.mode === 'APR'))
   };
 }
 

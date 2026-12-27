@@ -60,6 +60,8 @@ pub enum Action {
     SyncAltitude,
     AutoCourse,
     ToggleSource,
+    OBS,
+    Unsuspend,
     Heading(f64),
     Course(f64),
     Altitude(f64),
@@ -217,24 +219,9 @@ impl Flight {
     fn signals(&self) -> Signals {
         let leg = self.active().expect("active leg");
         let g = leg.guidance(self.pos, self.mag_var, self.cursor);
-        let i = self.passed.len();
+        let i = self.nav_index();
         let faf = self.route.faf;
-        // Extend the validated final slope backwards along track. Step-down
-        // targets ahead of the FAF are never treated as a localizer glideslope.
-        let slope = faf.and_then(|at| {
-            if i >= at {
-                let (a, b) = leg.profile?;
-                return Some(b + (a - b) * g.distance_nm / leg.length);
-            }
-            let first = self.route.legs.get(at)?;
-            let (a, b) = first.profile?;
-            let distance = g.distance_nm
-                + self.route.legs[i + 1..at]
-                    .iter()
-                    .map(|l| l.length)
-                    .sum::<f64>();
-            Some(a + (a - b) * distance / first.length)
-        });
+        let slope = self.final_slope(&g);
         let descent = leg
             .profile
             .filter(|(a, b)| a > b && faf.is_some_and(|at| i < at))
@@ -262,17 +249,15 @@ impl Flight {
                 && if alternate {
                     needle.deviation.is_some()
                 } else {
-                    self.panel.is_some_and(|p| p.source == self.receiver.source)
-                        && i >= self.route.final_start
+                    self.selected_source() == self.receiver.source
                         && if self.receiver.service == Some("GS") {
-                            needle.deviation.is_some()
+                            i >= self.route.final_start
+                                && needle.deviation.is_some()
                                 && self.route.map.is_some_and(|m| {
                                     self.pos.distance(self.route.legs[m].end) <= 10.
                                 })
                         } else {
-                            self.receiver.service.is_some()
-                                && needle.phase != "TERM"
-                                && needle.phase != "ENR"
+                            self.gp_available(needle)
                         }
                 },
             on_segment: g.distance_nm <= leg.length,
@@ -281,15 +266,15 @@ impl Flight {
         }
     }
 
-    pub(super) fn deviation(&self) -> Option<f64> {
+    pub(super) fn deviation(&self, gps: Option<&super::gps_nav::Readout<'_>>) -> Option<f64> {
         let leg = self.active()?;
-        if self.selected_service().is_none() {
+        if self.selected_service().is_none() || self.missed || self.waiting_toga {
             return None;
         }
+        if self.selected_source() == Source::GPS && self.controls.vertical != V::VNAV {
+            return gps?.gp_deviation_ft;
+        }
         let profile = if self.panel.is_some() {
-            if self.missed || self.waiting_toga {
-                return None;
-            }
             let s = self.signals();
             if self.controls.vertical == V::VNAV {
                 s.descent
@@ -347,10 +332,37 @@ impl Flight {
         if action == Action::CheckIn {
             return self.check_in();
         }
+        if action == Action::Unsuspend && self.panel.is_some() && self.gps.installed {
+            return self.toga();
+        }
         if self.active().is_none() || self.waiting_toga {
             return Err("No active flying leg".into());
         }
         let mut p = self.panel.ok_or("No controller installed")?;
+        match action {
+            Action::OBS => {
+                self.toggle_obs()?;
+                if self.gps.obs.is_some() {
+                    p.vnav_armed = false;
+                    if self.controls.vertical == V::VNAV {
+                        p.hold(&mut self.controls, self.altitude);
+                    }
+                    self.panel = Some(p);
+                }
+                return Ok(());
+            }
+            Action::Course(course) if self.gps.obs.is_some() => {
+                self.gps.obs = Some(normalize_heading(bounded(course, 0., 360.)?));
+                return Ok(());
+            }
+            Action::ToggleSource | Action::VNAV if !self.gps.installed => {
+                return Err("GPS NAV is not installed".into());
+            }
+            Action::ToggleSource | Action::VNAV if self.gps.obs.is_some() => {
+                return Err("Cancel OBS first".into());
+            }
+            _ => {}
+        }
         let mut c = self.controls;
         let s = self.signals();
         if matches!(c.vertical, V::GS | V::GP) {

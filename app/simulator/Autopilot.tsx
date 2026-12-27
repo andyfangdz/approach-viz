@@ -68,6 +68,7 @@ function Key({
   send,
   caption,
   kapTrim,
+  disabled,
   lit,
   tip
 }: {
@@ -75,6 +76,7 @@ function Key({
   send: Send;
   caption?: string;
   kapTrim?: boolean;
+  disabled?: boolean;
   lit?: boolean;
   tip?: string;
 }) {
@@ -92,6 +94,7 @@ function Key({
     <button
       className={'ap-key k-' + action}
       title={tip}
+      disabled={disabled}
       data-lit={lit}
       onPointerDown={(e) => {
         held.current = false;
@@ -248,7 +251,7 @@ function Kap140({ c, p, send }: FaceProps) {
   );
 }
 
-function Gfc500({ c, p, send }: FaceProps) {
+function Gfc500({ c, p, send, canVnav }: FaceProps & { canVnav: boolean }) {
   const wheel = useWheel((n) => send(n > 0 ? 'Down' : 'Up'));
   const lamps = new Set([
     p.ap ? 'AP' : undefined,
@@ -291,6 +294,7 @@ function Gfc500({ c, p, send }: FaceProps) {
           <Key
             action={action}
             key={action}
+            disabled={action === 'VNAV' && !canVnav}
             lit={lamps.has(action)}
             send={send}
             tip={action === 'IAS' ? 'Flight level change (FLC) · adjust pilot power' : undefined}
@@ -348,18 +352,16 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
   const send: Send = (action) => session.send({ type: 'control', action });
   const kap = p.unit === 'Kap140';
   return (
-    <section className="autopilot">
+    <section className="autopilot" inert={flight.waitingToga}>
       <div className="ap-title">
         <strong>{kap ? 'KAP 140' : 'GFC 500'}</strong>
         <span>
-          {!flight.missed ? (
-            <button aria-label="Switch CDI source" onClick={() => send('ToggleSource')}>
-              {p.source === 'GPS' ? 'GPS' : 'NAV 1'} ⇄ {p.source === 'GPS' ? 'NAV 1' : 'GPS'}
-            </button>
-          ) : (
-            p.source
-          )}{' '}
-          · {flight.missed ? `Assigned ${c.assignedFt} ft` : (p.glide ?? 'Lateral only')}
+          {p.source} {p.source !== 'GPS' && flight.station} ·{' '}
+          {flight.waitingToga
+            ? 'SUSP'
+            : flight.missed
+              ? `Assigned ${c.assignedFt} ft`
+              : (p.glide ?? 'Lateral only')}
         </span>
         <span>
           {kap && p.dg && p.source !== 'GPS'
@@ -369,27 +371,38 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
               : 'IAS · Flight level change'}
         </span>
       </div>
-      {kap ? <Kap140 p={p} c={c} send={send} /> : <Gfc500 p={p} c={c} send={send} />}
+      {kap ? (
+        <Kap140 p={p} c={c} send={send} />
+      ) : (
+        <Gfc500
+          p={p}
+          c={c}
+          send={send}
+          canVnav={!!flight.gps && !flight.gps.obs && !flight.missed}
+        />
+      )}
       <div className="sim-fields">
         <Setting
           label={c.lateral === 'TRK' ? 'TRK °M' : 'HDG °M'}
           value={c.headingDeg}
           change={(Heading) => send({ Heading })}
         />
-        {p.source !== 'GPS' && (
+        {(p.source !== 'GPS' || flight.gps?.obs) && (
           <>
             <Setting
-              label="CRS °M"
+              label={flight.gps?.obs ? 'OBS °M' : 'CRS °M'}
               value={flight.needle!.courseDeg}
               change={(Course) => send({ Course })}
             />
-            <button
-              className="crs-auto"
-              aria-pressed={p.course === undefined}
-              onClick={() => send('AutoCourse')}
-            >
-              Auto
-            </button>
+            {!flight.gps?.obs && (
+              <button
+                className="crs-auto"
+                aria-pressed={p.course === undefined}
+                onClick={() => send('AutoCourse')}
+              >
+                Auto
+              </button>
+            )}
           </>
         )}
         <Setting
