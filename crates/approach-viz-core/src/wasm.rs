@@ -639,3 +639,33 @@ fn option_u16_to_js(val: u16) -> JsValue {
         JsValue::from(val as f32)
     }
 }
+
+#[wasm_bindgen]
+pub struct ProcedureFlight(crate::simulator::Flight);
+
+#[wasm_bindgen]
+impl ProcedureFlight {
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: JsValue, altitude_ft: f64, speed_kt: f64) -> Result<Self, JsValue> {
+        let procedure = serde_wasm_bindgen::from_value(input)
+            .map_err(|e| js_err("Malformed procedure", e))?;
+        crate::simulator::Flight::new(&procedure, altitude_ft, speed_kt)
+            .map(Self)
+            .map_err(|e| js_err("Cannot fly procedure", e))
+    }
+
+    pub fn apply(&mut self, controls: JsValue) -> Result<(), JsValue> {
+        let controls = serde_wasm_bindgen::from_value(controls)
+            .map_err(|e| js_err("Malformed controls", e))?;
+        self.0.apply(controls).map_err(JsValue::from)
+    }
+
+    pub fn step(&mut self) -> bool {
+        self.0.step()
+    }
+
+    pub fn snapshot(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.0.snapshot())
+            .map_err(|e| js_err("Flight snapshot", e))
+    }
+}

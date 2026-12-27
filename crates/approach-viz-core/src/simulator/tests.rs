@@ -1,0 +1,211 @@
+use super::*;
+use crate::approach_path::{ApproachPathLeg, ApproachWaypoint};
+
+fn leg(sequence: i32, name: &str, kind: &str) -> ApproachPathLeg {
+    ApproachPathLeg {
+        sequence,
+        waypoint_name: name.into(),
+        waypoint_id: format!("APT_{name}"),
+        path_terminator: kind.into(),
+        altitude: None,
+        altitude_constraint: None,
+        course: None,
+        distance: None,
+        hold_course: None,
+        hold_distance: None,
+        turn_direction: None,
+        hold_turn_direction: None,
+        rf_center_waypoint_id: None,
+        rf_turn_direction: None,
+        vertical_angle_deg: None,
+        rnp_service_levels: None,
+        is_final_approach_fix: false,
+        is_initial_fix: false,
+        is_final_fix: false,
+        is_missed_approach: false,
+    }
+}
+
+fn procedure() -> Procedure {
+    Procedure {
+        ref_lat: 40.,
+        ref_lon: -74.,
+        mag_var: -12.,
+        waypoints: [("A", 39.8), ("B", 39.9), ("C", 40.)]
+            .into_iter()
+            .map(|(id, lat)| ApproachWaypoint {
+                id: id.into(),
+                name: id.into(),
+                lat,
+                lon: -74.,
+                waypoint_type: "enroute".into(),
+            })
+            .collect(),
+        transition: None,
+        final_legs: vec![leg(10, "A", "IF"), leg(20, "B", "TF"), leg(30, "C", "TF")],
+    }
+}
+
+fn fly(f: &mut Flight, ticks: usize) -> usize {
+    (0..ticks).filter(|_| f.step()).count()
+}
+
+#[test]
+fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
+    let mut p = procedure();
+    p.transition = Some(p.final_legs[..2].to_vec());
+    p.final_legs = vec![leg(10, "B", "IF"), leg(20, "C", "CF")];
+    p.final_legs[1].course = Some(15.);
+    p.final_legs[1].altitude = Some(2000.);
+    p.final_legs[1].altitude_constraint = Some("+".into());
+    let route = p.route().unwrap();
+    assert_eq!(route.legs.len(), 2);
+    assert_eq!(route.legs[0].course_true, 0.);
+    assert_eq!(route.legs[1].course_true, 3.);
+    assert_eq!(route.legs[1].restriction.as_deref(), Some("≥2000 ft"));
+    p.final_legs[0] = leg(10, "A", "IF");
+    assert!(p.route().err().unwrap().contains("Discontinuous"));
+}
+
+#[test]
+fn rejects_broken_data_without_skipping_a_leg() {
+    for kind in ["HM", "RF", "AF", "PI", "CA", "DF", "IF", ""] {
+        let mut p = procedure();
+        p.final_legs[1].path_terminator = kind.into();
+        assert!(p.route().is_err(), "{kind}");
+    }
+    let mut p = procedure();
+    p.final_legs[1].is_missed_approach = true;
+    assert!(p.route().is_err());
+    p.final_legs[1] = leg(20, "B", "CF");
+    assert!(p.route().err().unwrap().contains("Missing CF"));
+    p.final_legs[1].course = Some(360.1);
+    assert!(p.route().is_err());
+    p.final_legs[1] = leg(20, "B", "TF");
+    p.final_legs[1].altitude = Some(3000.);
+    p.final_legs[1].altitude_constraint = Some("between".into());
+    assert!(p.route().is_err());
+    p.final_legs[1] = leg(20, "B", "TF");
+    p.mag_var = f64::NAN;
+    assert!(p.route().is_err());
+    p.mag_var = 0.;
+    p.waypoints[1].lat = 39.801;
+    assert!(p.route().is_err());
+    p.waypoints[1].lat = f64::NAN;
+    assert!(p.route().err().unwrap().contains("coordinates"));
+    p.waypoints.remove(1);
+    assert!(p.route().err().unwrap().contains("Missing waypoint"));
+}
+
+#[test]
+fn deterministic_wind_corrected_nav_and_single_completion() {
+    let run = || {
+        let mut f = Flight::new(&procedure(), 3000., 110.).unwrap();
+        assert_eq!(f.heading, 12.);
+        f.apply(Controls {
+            lateral: Lateral::NAV,
+            wind_from_deg: 102.,
+            wind_kt: 20.,
+            ..f.controls
+        })
+        .unwrap();
+        assert_eq!(fly(&mut f, 5000), 1);
+        assert_eq!(f.passed, ["B", "C"]);
+        assert!(f.findings.is_empty());
+        assert!(f.snapshot().guidance.is_none());
+        assert!(f.pos.x.abs() < 0.01);
+        f
+    };
+    let mut f = run();
+    assert!(!f.step());
+    assert_eq!(f.snapshot(), run().snapshot());
+}
+
+#[test]
+fn altitude_capture_and_five_second_latches_retain_recovered_busts() {
+    let mut f = Flight::new(&procedure(), 3000., 110.).unwrap();
+    f.apply(Controls {
+        vertical: Vertical::VS,
+        vs_fpm: -600.,
+        altitude_ft: 2700.,
+        speed_kt: 120.,
+        ..f.controls
+    })
+    .unwrap();
+    fly(&mut f, 49);
+    assert!(f.findings.is_empty());
+    f.step();
+    assert_eq!(f.findings[0].time_s, 5.);
+    assert_eq!(f.speed, 120.);
+    fly(&mut f, 300);
+    assert_eq!(f.altitude, 2700.);
+    assert_eq!(f.vs, 0.);
+    assert_eq!(f.controls.vertical, Vertical::ALT);
+    assert_eq!(f.findings.len(), 2);
+    f.apply(Controls {
+        altitude_ft: 3000.,
+        ..f.controls
+    })
+    .unwrap();
+    fly(&mut f, 800);
+    assert_eq!(f.altitude, 3000.);
+    assert_eq!(f.findings.len(), 2);
+}
+
+#[test]
+fn turns_short_way_and_recovers_positive_xtk_without_false_sequencing() {
+    let mut f = Flight::new(&procedure(), 3000., 110.).unwrap();
+    f.apply(Controls {
+        heading_deg: 355.,
+        ..f.controls
+    })
+    .unwrap();
+    f.step();
+    assert!(f.heading < 12.);
+    f.apply(Controls {
+        heading_deg: 42.,
+        ..f.controls
+    })
+    .unwrap();
+    fly(&mut f, 600);
+    assert!(f.snapshot().guidance.unwrap().xtk_nm > 0.7);
+    assert_eq!(f.findings.len(), 1);
+    f.apply(Controls {
+        lateral: Lateral::NAV,
+        ..f.controls
+    })
+    .unwrap();
+    fly(&mut f, 1000);
+    assert!(f.snapshot().guidance.unwrap().xtk_nm.abs() < 0.1);
+    assert_eq!(f.findings.len(), 1);
+    f.pos.x = 1.;
+    f.pos.z = 0.;
+    f.step();
+    assert!(f.passed.is_empty());
+}
+
+#[test]
+fn invalid_controls_leave_the_session_untouched() {
+    assert!(Flight::new(&procedure(), f64::NAN, 110.).is_err());
+    let mut f = Flight::new(&procedure(), 3000., 110.).unwrap();
+    let old = f.controls;
+    for invalid in [
+        Controls {
+            wind_kt: f64::NAN,
+            ..old
+        },
+        Controls {
+            speed_kt: 0.,
+            ..old
+        },
+        Controls {
+            vertical: Vertical::VS,
+            vs_fpm: -500.,
+            altitude_ft: 3500.,
+            ..old
+        },
+    ] {
+        assert!(f.apply(invalid).is_err());
+        assert_eq!(f.controls, old);
+    }
+}

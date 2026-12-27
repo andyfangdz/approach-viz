@@ -1,5 +1,59 @@
 /* @ts-self-types="./approach_viz_core.d.ts" */
 
+export class ProcedureFlight {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ProcedureFlightFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_procedureflight_free(ptr, 0);
+    }
+    /**
+     * @param {any} controls
+     */
+    apply(controls) {
+        const ret = wasm.procedureflight_apply(this.__wbg_ptr, controls);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {any} input
+     * @param {number} altitude_ft
+     * @param {number} speed_kt
+     */
+    constructor(input, altitude_ft, speed_kt) {
+        const ret = wasm.procedureflight_new(input, altitude_ft, speed_kt);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0] >>> 0;
+        ProcedureFlightFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @returns {any}
+     */
+    snapshot() {
+        const ret = wasm.procedureflight_snapshot(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {boolean}
+     */
+    step() {
+        const ret = wasm.procedureflight_step(this.__wbg_ptr);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) ProcedureFlight.prototype[Symbol.dispose] = ProcedureFlight.prototype.free;
+
 /**
  * Stateful traffic merge state held in WASM memory.
  *
@@ -313,6 +367,10 @@ function __wbg_get_imports() {
             const ret = typeof(val) === 'object' && val !== null;
             return ret;
         },
+        __wbg___wbindgen_is_string_7debe47dc1e045c2: function(arg0) {
+            const ret = typeof(arg0) === 'string';
+            return ret;
+        },
         __wbg___wbindgen_is_undefined_c18285b9fc34cb7d: function(arg0) {
             const ret = arg0 === undefined;
             return ret;
@@ -346,10 +404,18 @@ function __wbg_get_imports() {
             const ret = arg0.done;
             return ret;
         },
+        __wbg_entries_28d32ba4cd93f5fc: function(arg0) {
+            const ret = Object.entries(arg0);
+            return ret;
+        },
         __wbg_get_4920fefd3451364b: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
         }, arguments); },
+        __wbg_get_f09c3a16f8848381: function(arg0, arg1) {
+            const ret = arg0[arg1 >>> 0];
+            return ret;
+        },
         __wbg_get_unchecked_3d0f4b91c8eca4f0: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
@@ -489,6 +555,9 @@ function __wbg_get_imports() {
     };
 }
 
+const ProcedureFlightFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_procedureflight_free(ptr >>> 0, 1));
 const WasmTrafficStateFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmtrafficstate_free(ptr >>> 0, 1));
