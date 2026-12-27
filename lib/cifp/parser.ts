@@ -518,7 +518,7 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     }
 
     // Terminal waypoints (subsection C).
-    if (subsectionCode === 'C') {
+    if (sectionCode === 'P' && subsectionCode === 'C') {
       const waypointId = trimmedField(line, FIELD.terminalWaypointId);
       const latStr = sliceField(line, FIELD.airportLat);
       const lonStr = sliceField(line, FIELD.airportLon);
@@ -536,7 +536,11 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     }
 
     // Runway threshold reference points (subsection G), base continuation only.
-    if (subsectionCode === 'G' && sliceField(line, FIELD.continuationNumber) === '0') {
+    if (
+      sectionCode === 'P' &&
+      subsectionCode === 'G' &&
+      sliceField(line, FIELD.continuationNumber) === '0'
+    ) {
       const runwayId = trimmedField(line, FIELD.runwayId);
       const latStr = sliceField(line, FIELD.runwayLat);
       const lonStr = sliceField(line, FIELD.runwayLon);
@@ -590,7 +594,7 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     if (!parsed) continue;
 
     const { line, airportId, subsectionCode } = parsed;
-    if (subsectionCode !== 'F') continue;
+    if (parsed.sectionCode !== 'P' || subsectionCode !== 'F') continue;
     if (airportFilter && airportId !== airportFilter) continue;
 
     const record = parseApproachRecord(line, airportId);

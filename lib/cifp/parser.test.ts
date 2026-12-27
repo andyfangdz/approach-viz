@@ -273,3 +273,8 @@ test('requires sourced airport variation and ignores non-airport subsection A re
   assert.throws(() => parseCIFP(record.replace('W0120', 'W0?20')), /Invalid magnetic variation/);
   assert.equal(parseCIFP(record.replace('SUSAP', 'SUSAU')).airports.size, 0);
 });
+
+test('airspace records cannot supply procedure legs', () => {
+  const airspace = fixtureContent.replaceAll('SUSAP KTEB', 'SUSAU KTEB');
+  assert.equal(parseCIFP(airspace).approaches.has('KTEB'), false);
+});
