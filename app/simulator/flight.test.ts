@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Autopilot } from './Autopilot';
 import { parseCIFP } from '@/lib/cifp/parser';
 import {
   initSync,
@@ -297,4 +300,92 @@ test('plate overlays invert a skewed plan viewport and reject singular georefere
       ),
     /Degenerate/
   );
+});
+
+function face(flight: ProcedureFlight) {
+  const raw: Instruments & { pose: number[] } = flight.snapshot();
+  const update = { ...raw, pose: new Float64Array(raw.pose), running: false, rate: 1 };
+  return renderToStaticMarkup(createElement(Autopilot, { flight: update, session: new Session() }));
+}
+
+test('KAP panel keys and rotary events cross the shipped WASM boundary', () => {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    flight.install('Kap140', 'RNAV');
+    const markup = face(flight);
+    for (const label of ['AP', 'HDG', 'NAV', 'APR', 'REV', 'ALT', 'UP', 'DN', 'ARM', 'BARO'])
+      assert.ok(markup.includes('>' + label + '<'));
+    assert.doesNotMatch(markup, />IAS<|>VS<|>VNAV</);
+    assert.match(markup, /Power · kt/);
+    flight.control('BARO');
+    flight.control({ TurnAltitude: 1 });
+    assert.match(face(flight), /29.93/);
+    flight.control('Units');
+    assert.match(face(flight), /HPA/);
+    for (let i = 0; i < 31; i++) flight.step();
+    flight.control({ TurnAltitude: -5 });
+    flight.control('ALT');
+    flight.control('Down');
+    flight.control({ Power: 115 });
+    const snapshot: Instruments = flight.snapshot();
+    assert.equal(snapshot.controls.altitudeFt, 2500);
+    assert.equal(snapshot.controls.speedKt, 115);
+    assert.equal(snapshot.controls.vsFpm, -100);
+    assert.match(face(flight), /ALT ARM/);
+    assert.throws(() => flight.control('IAS'), /Unsupported/);
+    assert.throws(() => flight.control({ Power: 500 }), /Airspeed/);
+    assert.deepEqual(flight.snapshot(), snapshot);
+  } finally {
+    flight.free();
+  }
+});
+
+test('GFC controller has two sync knobs, independent FD, IAS, wheel and level recovery', () => {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    flight.install('Gfc500', 'RNAV');
+    const markup = face(flight);
+    for (const label of [
+      'AP',
+      'FD',
+      'YD',
+      'HDG',
+      'TRK',
+      'NAV',
+      'APR',
+      'ALT',
+      'VS',
+      'IAS',
+      'VNAV',
+      'LVL',
+      'DN',
+      'UP'
+    ])
+      assert.ok(markup.includes('>' + label + '<'));
+    assert.doesNotMatch(markup, />REV<|>BARO</);
+    flight.control({ TurnHeading: 20 });
+    flight.control({ TurnAltitude: 5 });
+    flight.control('IAS');
+    flight.control('Up');
+    assert.match(face(flight), /109 KT/);
+    flight.control('SyncHeading');
+    flight.control('SyncAltitude');
+    flight.control('AP');
+    flight.control('YD');
+    const snapshot: Instruments = flight.snapshot();
+    assert.equal(snapshot.controls.headingDeg, 60);
+    assert.equal(snapshot.controls.altitudeFt, 3000);
+    assert.equal(snapshot.panel?.fd, true);
+    assert.equal(snapshot.panel?.ap, false);
+    assert.equal(snapshot.panel?.yd, true);
+    assert.ok(snapshot.director);
+    flight.control('LVL');
+    const level: Instruments = flight.snapshot();
+    assert.equal(level.controls.vertical, 'LVL');
+    assert.equal(level.controls.lateral, 'LVL');
+    assert.equal(level.panel?.ap, true);
+    assert.equal(level.panel?.altArmed, false);
+  } finally {
+    flight.free();
+  }
 });

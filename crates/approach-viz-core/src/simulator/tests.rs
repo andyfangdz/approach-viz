@@ -350,3 +350,6 @@ fn course_intercept_needs_two_forward_rays() {
     assert!(from.intercept(90., fix, 180.).is_err());
     assert!(from.intercept(0., fix, 0.).is_err());
 }
+
+#[path = "controller_tests.rs"]
+mod controllers;

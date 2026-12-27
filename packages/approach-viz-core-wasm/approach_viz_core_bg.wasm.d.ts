@@ -13,6 +13,8 @@ export const decode_and_prepare_echo_top: (a: number, b: number, c: number, d: n
 export const decode_and_prepare_mrms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
 export const procedureflight_acknowledge: (a: number, b: number) => void;
 export const procedureflight_apply: (a: number, b: any) => [number, number];
+export const procedureflight_control: (a: number, b: any) => [number, number];
+export const procedureflight_install: (a: number, b: any, c: number, d: number) => [number, number];
 export const procedureflight_new: (a: any, b: number, c: number) => [number, number, number];
 export const procedureflight_report: (a: number) => [number, number, number];
 export const procedureflight_snapshot: (a: number) => [number, number, number];

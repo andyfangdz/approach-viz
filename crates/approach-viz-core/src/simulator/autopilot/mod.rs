@@ -1,0 +1,598 @@
+//! Mode selection and annunciation. All timers run on the flight clock.
+mod gfc500;
+mod kap140;
+use super::{Controls, DT, Flight, Lateral as L, Vertical as V, normalize_heading};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
+pub enum Unit {
+    Kap140,
+    Gfc500,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub enum Source {
+    LOC,
+    BC,
+    GPS,
+    VOR,
+    NAV,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub enum Coupling {
+    NAV,
+    APR,
+    REV,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(serde::Deserialize))]
+pub enum Action {
+    AP,
+    FD,
+    YD,
+    LVL,
+    HDG,
+    TRK,
+    NAV,
+    APR,
+    REV,
+    ALT,
+    VS,
+    IAS,
+    VNAV,
+    ARM,
+    BARO,
+    Units,
+    HoldUp,
+    HoldDown,
+    Release,
+    Up,
+    Down,
+    SyncHeading,
+    SyncAltitude,
+    AutoCourse,
+    Heading(f64),
+    Course(f64),
+    Altitude(f64),
+    Power(f64),
+    WindFrom(f64),
+    Wind(f64),
+    TurnHeading(i32),
+    TurnAltitude(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct Panel {
+    unit: Unit,
+    source: Source,
+    pub(super) ap: bool,
+    fd: bool,
+    yd: bool,
+    bank: f64,
+    pitch: f64,
+    ias: f64,
+    hold_ft: f64,
+    trim_ft: f64,
+    trim_rate: f64,
+    pub(super) course: Option<f64>,
+    armed: Option<Coupling>,
+    coupled: Option<Coupling>,
+    glide: Option<V>,
+    glide_armed: bool,
+    alt_armed: bool,
+    vnav_armed: bool,
+    vnav_inhibit: Option<usize>,
+    alert_ticks: u8,
+    baro: f64,
+    hpa: bool,
+    baro_ticks: u8,
+    vs_ticks: u8,
+    disconnect_ticks: u8,
+    alert: bool,
+    reached: bool,
+    capture_ticks: u8,
+    pub(super) managed_climb: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Signals {
+    heading: f64,
+    track: f64,
+    bank: f64,
+    speed: f64,
+    altitude: f64,
+    vs: f64,
+    course: f64,
+    xtk: f64,
+    slope: Option<f64>,
+    descent: Option<f64>,
+    leg: usize,
+    on_segment: bool,
+    at_faf: bool,
+    missed: bool,
+}
+
+fn diff(a: f64, b: f64) -> f64 {
+    normalize_heading(a - b + 180.) - 180.
+}
+fn bounded(value: f64, min: f64, max: f64) -> Result<f64, String> {
+    if !(min..=max).contains(&value) {
+        return Err(format!("Expected {min} to {max}"));
+    }
+    Ok(value)
+}
+
+impl Flight {
+    pub fn install(&mut self, unit: Unit, approach: &str) -> Result<(), String> {
+        if self.ticks != 0 || self.panel.is_some() {
+            return Err("Select a controller before starting".into());
+        }
+        let source = match approach {
+            "ILS" | "LOC" | "LDA" | "LDA/DME" => Source::LOC,
+            "LOC/BC" => Source::BC,
+            "RNAV" | "RNAV/RNP" | "GPS" => Source::GPS,
+            "VOR" | "VOR/DME" => Source::VOR,
+            "" => return Err("Missing approach type".into()),
+            _ => Source::NAV,
+        };
+        let glide = match (approach, unit, self.route.glide_error.is_none()) {
+            ("ILS", _, true) => Some(V::GS),
+            ("RNAV" | "RNAV/RNP" | "GPS", Unit::Gfc500, true) => Some(V::GP),
+            _ => None,
+        };
+        self.panel = Some(Panel {
+            unit,
+            source,
+            glide,
+            ap: true,
+            fd: unit == Unit::Gfc500,
+            yd: false,
+            bank: 0.,
+            pitch: 0.,
+            ias: self.speed,
+            hold_ft: self.altitude,
+            trim_ft: 0.,
+            trim_rate: 0.,
+            course: None,
+            armed: None,
+            coupled: None,
+            glide_armed: false,
+            alt_armed: false,
+            vnav_armed: false,
+            vnav_inhibit: None,
+            alert_ticks: 0,
+            baro: 29.92,
+            hpa: false,
+            baro_ticks: 0,
+            vs_ticks: 0,
+            disconnect_ticks: 0,
+            alert: false,
+            reached: true,
+            capture_ticks: 0,
+            managed_climb: false,
+        });
+        Ok(())
+    }
+
+    fn signals(&self) -> Signals {
+        let leg = self.active().expect("active leg");
+        let g = leg.guidance(self.pos, self.mag_var, self.cursor);
+        let i = self.passed.len();
+        let faf = self.route.faf;
+        // Extend the validated final slope backwards along track. Step-down
+        // targets ahead of the FAF are never treated as a localizer glideslope.
+        let slope = faf.and_then(|at| {
+            if i >= at {
+                let (a, b) = leg.profile?;
+                return Some(b + (a - b) * g.distance_nm / leg.length);
+            }
+            let first = self.route.legs.get(at)?;
+            let (a, b) = first.profile?;
+            let distance = g.distance_nm
+                + self.route.legs[i + 1..at]
+                    .iter()
+                    .map(|l| l.length)
+                    .sum::<f64>();
+            Some(a + (a - b) * distance / first.length)
+        });
+        let descent = leg
+            .profile
+            .filter(|(a, b)| a > b && faf.is_some_and(|at| i < at))
+            .and_then(|_| leg.reference(g.distance_nm));
+        Signals {
+            heading: self.heading,
+            track: normalize_heading(self.track - self.mag_var),
+            bank: self.bank,
+            speed: self.speed,
+            altitude: self.altitude,
+            vs: self.vs,
+            course: g.course_deg,
+            xtk: g.xtk_nm,
+            slope,
+            descent,
+            leg: i,
+            on_segment: g.distance_nm <= leg.length,
+            at_faf: faf.is_some_and(|at| i + 1 >= at),
+            missed: self.missed,
+        }
+    }
+
+    pub(super) fn deviation(&self) -> Option<f64> {
+        let leg = self.active()?;
+        let profile = match self.panel {
+            Some(p)
+                if self.controls.vertical != V::VNAV
+                    && (p.glide_armed || matches!(self.controls.vertical, V::GP | V::GS)) =>
+            {
+                self.signals().slope
+            }
+            _ => leg.reference(
+                leg.guidance(self.pos, self.mag_var, self.cursor)
+                    .distance_nm,
+            ),
+        };
+        profile.map(|h| self.altitude - h)
+    }
+    pub(super) fn director_cue(&self) -> Option<[f64; 2]> {
+        let panel = self.panel.filter(|p| p.directing())?;
+        let leg = self.active()?;
+        let s = self.signals();
+        let rate = if self.controls.vertical == V::VNAV && s.descent.is_none() {
+            0.
+        } else {
+            panel.rate(&self.controls, s)
+        };
+        Some([normalize_heading(self.desired_heading(leg)), rate])
+    }
+
+    pub fn control(&mut self, action: Action) -> Result<(), String> {
+        if self.active().is_none() || self.waiting_toga {
+            return Err("No active flying leg".into());
+        }
+        let mut p = self.panel.ok_or("No controller installed")?;
+        let mut c = self.controls;
+        let s = self.signals();
+        if matches!(c.vertical, V::GS | V::GP) {
+            c.vs_fpm = s.vs;
+        }
+        let previous = c.vertical;
+        p.input(action, &mut c, s)?;
+        if previous != c.vertical {
+            p.capture_ticks = 0;
+        }
+        p.capture(&mut c, s);
+        c.validate()?;
+        self.panel = Some(p);
+        self.controls = c;
+        Ok(())
+    }
+
+    pub(super) fn panel_tick(&mut self) {
+        let Some(mut p) = self.panel else { return };
+        let s = self.signals();
+        p.disconnect_ticks = p.disconnect_ticks.saturating_sub(1);
+        p.baro_ticks = p.baro_ticks.saturating_sub(1);
+        p.vs_ticks = p.vs_ticks.saturating_sub(1);
+        p.alert_ticks = p.alert_ticks.saturating_sub(1);
+        p.capture_ticks = p.capture_ticks.saturating_sub(1);
+        p.capture(&mut self.controls, s);
+        self.panel = Some(p);
+    }
+
+    pub(super) fn panel_vertical(&mut self, p: Panel) {
+        let s = self.signals();
+        if p.ap {
+            self.vs = p.rate(&self.controls, s);
+        }
+        self.altitude += self.vs * DT / 60.;
+    }
+
+    // The exercise owns automatic missed sequencing, including each new bug.
+    pub(super) fn sync_missed(&mut self) {
+        if let Some(p) = &mut self.panel {
+            p.managed_climb = false;
+            p.clear_course(&mut self.controls);
+            p.alt_armed = false;
+            p.vnav_armed = false;
+            p.course = None;
+            p.hold_ft = self.controls.altitude_ft;
+            p.trim_ft = 0.;
+            p.trim_rate = 0.;
+            if self.missed && p.ap {
+                p.source = Source::GPS;
+                p.glide = None;
+                p.coupled = Some(Coupling::NAV);
+                p.managed_climb = true;
+
+                p.fd = p.unit == Unit::Gfc500;
+            }
+        }
+    }
+}
+
+impl Panel {
+    pub(super) fn directing(self) -> bool {
+        self.fd && !self.ap
+    }
+    pub(super) fn vertical_available(self) -> bool {
+        self.glide.is_some()
+    }
+    pub(super) fn ias_on_target(self, speed: f64) -> bool {
+        (self.ias - speed).abs() <= 1.
+    }
+    pub(super) fn compliant(self, c: Controls) -> bool {
+        self.ap
+            && (self.coupled.is_some() || self.armed.is_some())
+            && (self.glide.is_none()
+                || self.glide_armed
+                || self.armed == Some(Coupling::APR)
+                || Some(c.vertical) == self.glide)
+    }
+    pub(super) fn heading(self, c: Controls, heading: f64, speed: f64) -> Option<f64> {
+        match c.lateral {
+            L::ROL | L::LVL => Some(
+                heading
+                    + (self.bank.to_radians().tan() * 9.80665 / (speed * 0.514444)).to_degrees()
+                        * DT,
+            ),
+            L::TRK => Some(
+                c.heading_deg
+                    + (c.wind_kt * (c.wind_from_deg - c.heading_deg).to_radians().sin() / speed)
+                        .asin()
+                        .to_degrees(),
+            ),
+            _ => None,
+        }
+    }
+    pub(super) fn selected_course(self) -> Option<f64> {
+        self.course.map(|h| {
+            normalize_heading(
+                h + if self.coupled == Some(Coupling::REV) {
+                    180.
+                } else {
+                    0.
+                },
+            )
+        })
+    }
+    pub(super) fn reverse(self) -> bool {
+        // The route already expresses BC in the inbound direction.
+        self.unit == Unit::Kap140
+            && (self.coupled == Some(Coupling::REV)) != (self.source == Source::BC)
+    }
+
+    fn hold(&mut self, c: &mut Controls, alt: f64) {
+        self.hold_ft = alt;
+        self.trim_ft = 0.;
+        self.trim_rate = 0.;
+        c.vertical = V::ALT;
+        self.alt_armed = false;
+        self.vs_ticks = 0;
+    }
+    fn clear_course(&mut self, c: &mut Controls) {
+        self.armed = None;
+        self.coupled = None;
+        self.glide_armed = false;
+        self.bank = 0.;
+        if matches!(c.vertical, V::GS | V::GP) {
+            c.vertical = if self.unit == Unit::Kap140 {
+                V::VS
+            } else {
+                V::PIT
+            };
+            self.alt_armed = self.unit == Unit::Gfc500;
+        }
+    }
+    fn input(&mut self, action: Action, c: &mut Controls, s: Signals) -> Result<(), String> {
+        use Action::*;
+        if matches!(
+            action,
+            AP | LVL
+                | IAS
+                | VS
+                | ALT
+                | Up
+                | Down
+                | VNAV
+                | HoldUp
+                | HoldDown
+                | Altitude(_)
+                | TurnAltitude(_)
+                | SyncAltitude
+        ) {
+            self.managed_climb = false;
+        }
+        match action {
+            Power(v) => c.speed_kt = v,
+            Wind(v) => c.wind_kt = v,
+            WindFrom(v) => c.wind_from_deg = v,
+            Heading(v) => c.heading_deg = normalize_heading(bounded(v, 0., 360.)?),
+            Course(v) => self.course = Some(normalize_heading(bounded(v, 0., 360.)?)),
+            AutoCourse => self.course = None,
+            TurnHeading(n) if self.unit == Unit::Gfc500 => {
+                c.heading_deg = normalize_heading(c.heading_deg + f64::from(n))
+            }
+            SyncHeading if self.unit == Unit::Gfc500 => {
+                c.heading_deg = normalize_heading(
+                    if c.lateral == L::TRK {
+                        s.track
+                    } else {
+                        s.heading
+                    }
+                    .round(),
+                )
+            }
+            TurnAltitude(n) if self.baro_ticks > 0 => self.adjust_baro(n),
+            Altitude(_) | TurnAltitude(_) | SyncAltitude => {
+                c.altitude_ft = match action {
+                    Altitude(v) => v,
+                    TurnAltitude(n) => c.altitude_ft + 100. * f64::from(n),
+                    SyncAltitude if self.unit == Unit::Gfc500 => s.altitude.round(),
+                    _ => return Err("No altitude sync on this controller".into()),
+                };
+                self.baro_ticks = 0;
+                self.vs_ticks = 0;
+                self.reached = false;
+                self.alert_ticks = 0;
+                if self.unit == Unit::Kap140 {
+                    self.alt_armed = self.ap;
+                } else if c.vertical == V::ALTS {
+                    self.pit(c, s);
+                }
+            }
+            _ => match self.unit {
+                Unit::Kap140 => self.kap(action, c, s)?,
+                Unit::Gfc500 => self.gfc(action, c, s)?,
+            },
+        }
+        Ok(())
+    }
+
+    fn lateral(&mut self, action: Action, c: &mut Controls, s: Signals) -> Result<(), String> {
+        use Action::*;
+        match action {
+            HDG | TRK => {
+                let mode = if action == HDG { L::HDG } else { L::TRK };
+                self.clear_course(c);
+                c.lateral = if c.lateral == mode { L::ROL } else { mode };
+            }
+            NAV | APR | REV => {
+                if s.missed && action != NAV {
+                    return Err("Approach unavailable after MAP".into());
+                }
+                if action == REV && !matches!(self.source, Source::LOC | Source::BC) {
+                    return Err("REV requires a localizer".into());
+                }
+                let mode = match action {
+                    NAV => Coupling::NAV,
+                    APR => Coupling::APR,
+                    _ => Coupling::REV,
+                };
+                let current = self.armed.or(self.coupled);
+                if self.unit == Unit::Gfc500
+                    && current == Some(Coupling::APR)
+                    && mode == Coupling::NAV
+                {
+                    self.glide_armed = false;
+                    if self.armed.is_some() {
+                        self.armed = Some(mode);
+                    } else {
+                        self.coupled = Some(mode);
+                    }
+                } else if current == Some(mode) {
+                    if self.coupled.is_some() {
+                        c.lateral = L::ROL;
+                    }
+                    self.clear_course(c);
+                } else {
+                    let tracking = self.coupled.is_some();
+                    self.clear_course(c);
+                    self.armed = Some(mode);
+                    if tracking {
+                        c.lateral = L::ROL;
+                    }
+                    self.glide_armed =
+                        mode == Coupling::APR && self.unit == Unit::Gfc500 && self.glide.is_some();
+                }
+            }
+            _ => return Err("Unsupported key".into()),
+        }
+        Ok(())
+    }
+
+    fn capture(&mut self, c: &mut Controls, s: Signals) {
+        let delta = c.altitude_ft - self.pressure_offset() - s.altitude;
+        if !self.reached && delta.abs() < 1. {
+            self.alert_ticks = 10;
+            self.reached = true;
+        }
+        self.alert = self.alert_ticks > 0 || (200.0..=1000.).contains(&delta.abs());
+        if !self.ap && !self.fd {
+            return;
+        }
+        let localizer = matches!(self.source, Source::LOC | Source::BC);
+        let band = if self.unit == Unit::Gfc500 && self.source == Source::GPS {
+            0.25
+        } else {
+            0.5
+        };
+        if let Some(mode) = self.armed {
+            let course = self.course.unwrap_or(s.course);
+            let valid =
+                self.unit == Unit::Kap140 || !localizer || diff(s.heading, course).abs() <= 105.;
+            if valid && s.xtk.abs() <= band {
+                self.armed = None;
+                self.coupled = Some(mode);
+                c.lateral = if localizer { L::LOC } else { L::NAV };
+                self.glide_armed = mode == Coupling::APR && self.glide.is_some();
+            }
+        }
+        if self.glide_armed
+            && self.coupled == Some(Coupling::APR)
+            && s.xtk.abs() < 1.
+            && (self.glide != Some(V::GP) || s.at_faf)
+            && s.slope
+                .is_some_and(|path| (-25.0..=35.).contains(&(path - s.altitude)))
+        {
+            c.vertical = self.glide.expect("armed vertical source");
+            self.glide_armed = false;
+            self.alt_armed = false;
+            self.vnav_armed = false;
+            self.vs_ticks = 0;
+            self.capture_ticks = 100;
+        }
+        match self.unit {
+            Unit::Kap140 => self.kap_capture(c, delta),
+            Unit::Gfc500 => self.gfc_capture(c, s, delta),
+        }
+    }
+
+    fn rate(self, c: &Controls, s: Signals) -> f64 {
+        let follow = |target: f64| ((target - s.altitude) * 60. / DT).clamp(-1800., 1200.);
+        match c.vertical {
+            V::ALT if self.trim_rate != 0. => self.trim_rate,
+            V::ALT => {
+                let delta = self.hold_ft + self.trim_ft - s.altitude;
+                if delta.abs() < 0.5 {
+                    follow(self.hold_ft + self.trim_ft)
+                } else {
+                    (delta * 12.).clamp(-1200., 1200.)
+                }
+            }
+            V::VS => c.vs_fpm,
+            V::GS | V::GP => follow(s.slope.expect("validated approach")).min(0.),
+            V::VNAV => follow(s.descent.expect("validated VNAV")).min(0.),
+            V::LVL => 0.,
+            V::PIT => {
+                (self.pitch.to_radians().tan() * s.speed * 6076.12 / 60.).clamp(-3000., 3000.)
+            }
+            V::ALTS => ((self.hold_ft - s.altitude) * 10.).clamp(-1800., 1800.),
+            V::IAS => {
+                let power = (c.speed_kt - self.ias) * 60.;
+                let rate = power + (s.speed - self.ias) * 100.;
+                if c.altitude_ft >= s.altitude {
+                    rate.clamp(0., 1800.)
+                } else {
+                    rate.clamp(-1800., 0.)
+                }
+            }
+        }
+    }
+    pub(super) fn speed_target(self, c: Controls, vs: f64) -> f64 {
+        if self.ap && c.vertical == V::IAS {
+            // 1 kt of excess level-flight power supports 60 fpm in this trainer.
+            c.speed_kt - vs / 60.
+        } else {
+            c.speed_kt
+        }
+    }
+}

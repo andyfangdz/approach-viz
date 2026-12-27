@@ -27,6 +27,27 @@ export class ProcedureFlight {
         }
     }
     /**
+     * @param {any} action
+     */
+    control(action) {
+        const ret = wasm.procedureflight_control(this.__wbg_ptr, action);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {any} unit
+     * @param {string} approach
+     */
+    install(unit, approach) {
+        const ptr0 = passStringToWasm0(approach, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.procedureflight_install(this.__wbg_ptr, unit, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {any} input
      * @param {number} altitude_ft
      * @param {number} speed_kt

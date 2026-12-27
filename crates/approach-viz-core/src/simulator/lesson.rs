@@ -91,7 +91,12 @@ impl Flight {
                 "Turn right heading {turn:03.0}° for intercept. Maintain altitude and speed."
             ));
         } else if self.ticks == 500 {
-            if self.route.glide_error.is_none() {
+            if self.panel.is_some_and(Panel::vertical_available) {
+                self.transmit(
+                    "Cleared approach. Select APR. Fly published crossings until vertical capture."
+                        .into(),
+                );
+            } else if self.panel.is_none() && self.route.glide_error.is_none() {
                 self.transmit("Cleared approach. Intercept with NAV or LOC and select GS for vertical guidance.".into());
             } else if self.route.map.is_some() {
                 self.transmit("Cleared approach. Intercept with NAV or LOC. Use ALT or VS for published crossings.".into());
@@ -110,9 +115,12 @@ impl Flight {
         let error = |h: f64, target: f64| (normalize_heading(h - target + 180.) - 180.).abs();
         let target = if count == 1 { base } else { turn };
         let aligned = if count <= 2 {
-            c.lateral == Lateral::HDG
+            self.panel.is_none_or(|p| p.ap)
+                && c.lateral == Lateral::HDG
                 && error(c.heading_deg, target) <= 1.
                 && (age < 200 || error(self.heading, target) <= 10.)
+        } else if let Some(panel) = self.panel {
+            panel.compliant(c) && (count != 4 || self.missed)
         } else {
             c.lateral != Lateral::HDG
                 && (if count == 4 {
@@ -122,7 +130,13 @@ impl Flight {
                 })
         };
         let correct = aligned
-            && (c.speed_kt - self.lesson.speed).abs() <= 1.
+            && (self.speed - self.lesson.speed).abs() <= 5.
+            && (if c.vertical == Vertical::IAS {
+                self.panel
+                    .is_some_and(|p| p.ias_on_target(self.lesson.speed))
+            } else {
+                (c.speed_kt - self.lesson.speed).abs() <= 1.
+            })
             && ((count == 3 && self.route.map.is_some())
                 || (c.altitude_ft - c.assigned_ft).abs() <= 1.);
         tx.complied |= age >= 100 && correct;

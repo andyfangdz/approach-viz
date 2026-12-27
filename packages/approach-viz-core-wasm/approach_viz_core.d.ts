@@ -6,6 +6,8 @@ export class ProcedureFlight {
     [Symbol.dispose](): void;
     acknowledge(index: number): void;
     apply(controls: any): void;
+    control(action: any): void;
+    install(unit: any, approach: string): void;
     constructor(input: any, altitude_ft: number, speed_kt: number);
     report(): any;
     snapshot(): any;
@@ -126,6 +128,8 @@ export interface InitOutput {
     readonly decode_and_prepare_mrms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly procedureflight_acknowledge: (a: number, b: number) => void;
     readonly procedureflight_apply: (a: number, b: any) => [number, number];
+    readonly procedureflight_control: (a: number, b: any) => [number, number];
+    readonly procedureflight_install: (a: number, b: any, c: number, d: number) => [number, number];
     readonly procedureflight_new: (a: any, b: number, c: number) => [number, number, number];
     readonly procedureflight_report: (a: number) => [number, number, number];
     readonly procedureflight_snapshot: (a: number) => [number, number, number];

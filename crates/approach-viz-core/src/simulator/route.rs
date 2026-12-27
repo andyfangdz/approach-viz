@@ -149,6 +149,7 @@ pub(super) struct Route {
     pub start: Position,
     pub legs: Vec<Leg>,
     pub map: Option<usize>,
+    pub faf: Option<usize>,
     pub glide_error: Option<String>,
     pub initial: Option<f64>,
 }
@@ -416,6 +417,7 @@ impl Procedure {
             start: start.unwrap(),
             legs,
             map,
+            faf: faf.map(|(at, _)| at),
             glide_error: None,
             initial,
         };
