@@ -17,6 +17,7 @@ pub struct InputLeg {
     #[cfg_attr(feature = "wasm", serde(flatten))]
     pub leg: ApproachPathLeg,
     pub altitude_lower: Option<f64>,
+    pub entry_minimum_ft: Option<f64>,
     pub hold_time: Option<f64>,
     pub threshold_elevation_ft: Option<f64>,
     #[cfg_attr(feature = "wasm", serde(default))]
@@ -41,6 +42,11 @@ impl std::ops::DerefMut for InputLeg {
     serde(rename_all = "camelCase")
 )]
 pub struct Procedure {
+    pub procedure_id: Option<String>,
+    pub approach_type: Option<String>,
+    pub station: Option<super::navigation::Station>,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub minima: Vec<String>,
     #[cfg_attr(feature = "wasm", serde(default))]
     pub lesson: bool,
     pub ref_lat: f64,
@@ -213,6 +219,7 @@ pub(super) struct Leg {
 
 pub(super) struct Route {
     pub start: Position,
+    pub final_start: usize,
     pub legs: Vec<Leg>,
     pub map: Option<usize>,
     pub faf: Option<usize>,
@@ -490,6 +497,7 @@ impl Procedure {
         }
         let mut route = Route {
             start: start.unwrap(),
+            final_start: self.transition.as_ref().map_or(0, |t| t.len() - 1),
             legs,
             map,
             faf: faf.map(|(at, _)| at),

@@ -3,6 +3,10 @@ mod aircraft;
 mod autopilot;
 pub use autopilot::{Action, Panel, Unit};
 mod lesson;
+mod navigation;
+mod phraseology;
+use navigation::{Needle, Receiver};
+const ALTIMETER: f64 = 29.92;
 use aircraft::AIRCRAFT;
 mod route;
 use lesson::{Lesson, Transmission};
@@ -38,6 +42,8 @@ pub enum Vertical {
     ALT,
     VS,
     GS,
+    // Idealized descent reference for route verification without a panel.
+    PROFILE,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,6 +146,11 @@ pub struct Guidance<'a> {
     serde(rename_all = "camelCase")
 )]
 pub struct Snapshot<'a> {
+    pub needle: Option<Needle>,
+    pub altimeter: f64,
+    pub station: Option<&'a str>,
+    pub profile_valid: bool,
+    pub service: Option<&'a str>,
     pub waiting_toga: bool,
     pub missed: bool,
     pub gs_error: Option<&'a str>,
@@ -250,6 +261,7 @@ impl Procedure {
 }
 
 pub struct Flight {
+    receiver: Receiver,
     panel: Option<Panel>,
     cursor: usize,
     waiting_toga: bool,
@@ -321,6 +333,7 @@ impl Flight {
         };
         controls.validate(altitude)?;
         let mut flight = Self {
+            receiver: Receiver::new(procedure)?,
             panel: None,
             cursor: 1,
             waiting_toga: false,
@@ -349,7 +362,7 @@ impl Flight {
             off_course: Debounce::default(),
         };
         if procedure.lesson {
-            flight.begin_lesson();
+            flight.begin_lesson(procedure)?;
         }
         Ok(flight)
     }
@@ -359,13 +372,37 @@ impl Flight {
         if self.panel.is_some()
             || !matches!(
                 controls.vertical,
-                Vertical::ALT | Vertical::VS | Vertical::GS
+                Vertical::ALT | Vertical::VS | Vertical::GS | Vertical::GP | Vertical::PROFILE
             )
             || !matches!(controls.lateral, Lateral::NAV | Lateral::LOC | Lateral::HDG)
         {
             return Err("Use controller events for panel flights".into());
         }
-        if controls.vertical == Vertical::GS {
+        if controls.lateral == Lateral::LOC
+            && (!matches!(
+                self.receiver.source,
+                autopilot::Source::LOC | autopilot::Source::BC
+            ) || self
+                .receiver
+                .station
+                .as_ref()
+                .is_none_or(|(s, _)| s.width_deg.is_none()))
+        {
+            return Err("LOC requires a localizer station".into());
+        }
+        if matches!(
+            controls.vertical,
+            Vertical::GS | Vertical::GP | Vertical::PROFILE
+        ) {
+            if controls.vertical == Vertical::PROFILE {
+                if !self.lesson.log.is_empty() {
+                    return Err("Profile verification requires a headless route".into());
+                }
+            } else if self.receiver.service.is_none()
+                || (self.receiver.service == Some("GS")) != (controls.vertical == Vertical::GS)
+            {
+                return Err("Vertical mode unavailable on this procedure".into());
+            }
             if let Some(error) = &self.route.glide_error {
                 return Err(error.clone());
             }
@@ -391,6 +428,14 @@ impl Flight {
         Ok(())
     }
 
+    // A runway's VDA crossing height on a lateral-only procedure is not
+    // a clearance or requirement to descend below MDA during missed practice.
+    fn reference_only_map(&self) -> bool {
+        self.panel.is_some()
+            && self.route.map == Some(self.passed.len())
+            && (self.receiver.service.is_none() || self.route.glide_error.is_some())
+    }
+
     fn active(&self) -> Option<&Leg> {
         self.route.legs.get(self.passed.len())
     }
@@ -398,10 +443,30 @@ impl Flight {
     pub fn snapshot(&self) -> Snapshot<'_> {
         let Position { x, z } = self.pos;
         let tas = AIRCRAFT.tas(self.speed, self.altitude);
+        let guidance = self.active().map(|leg| {
+            let mut g = leg.guidance(self.pos, self.mag_var, self.cursor);
+            if self.reference_only_map() {
+                g.restriction = None;
+            }
+            g
+        });
         Snapshot {
             waiting_toga: self.waiting_toga,
             missed: self.missed,
-            gs_error: self.route.glide_error.as_deref(),
+            altimeter: ALTIMETER,
+            needle: guidance.as_ref().map(|g| self.needle(g)),
+            station: self
+                .receiver
+                .station
+                .as_ref()
+                .map(|(st, _)| st.ident.as_str()),
+            profile_valid: self.route.glide_error.is_none(),
+            service: self.receiver.service,
+            gs_error: if self.receiver.service.is_none() || self.missed || self.waiting_toga {
+                None
+            } else {
+                self.route.glide_error.as_deref()
+            },
             deviation_ft: self.deviation(),
             transmission: self.lesson.log.last(),
             message_id: self.lesson.log.len().saturating_sub(1),
@@ -422,13 +487,7 @@ impl Flight {
             controls: self.controls,
             panel: self.panel,
             director: self.director_cue(),
-            guidance: self.active().map(|leg| {
-                let mut g = leg.guidance(self.pos, self.mag_var, self.cursor);
-                if let Some(course) = self.panel.and_then(|p| p.course) {
-                    g.course_deg = course;
-                }
-                g
-            }),
+            guidance,
             findings: &self.findings,
             passed: &self.passed,
             pose: [
@@ -456,7 +515,22 @@ impl Flight {
         if matches!(leg.kind.as_str(), "VI" | "VA") {
             return guidance.course_deg;
         }
-        let track = if matches!(leg.kind.as_str(), "CA" | "FA" | "CI") {
+        let n = self.needle(&guidance);
+        let track = if n.range_nm.is_some() {
+            if n.flag.is_some() {
+                return self.heading;
+            }
+            let sense = if self.panel.is_some_and(Panel::reverse) {
+                -1.
+            } else {
+                1.
+            };
+            n.steering_course
+                - (sense * n.displacement_nm)
+                    .atan2(lookahead)
+                    .to_degrees()
+                    .clamp(-30., 30.)
+        } else if matches!(leg.kind.as_str(), "CA" | "FA" | "CI") {
             guidance.course_deg
         } else if leg.path.len() > 2 {
             // Aim a short distance along the sampled curve, across chord boundaries.
@@ -469,17 +543,9 @@ impl Flight {
             }
             self.pos.bearing(target) - self.mag_var
         } else if guidance.distance_nm > 0. {
-            let course = self
-                .panel
-                .and_then(Panel::selected_course)
-                .unwrap_or(guidance.course_deg);
-            let sense = if self.panel.is_some_and(Panel::reverse) {
-                -1.
-            } else {
-                1.
-            };
-            course
-                - (sense * guidance.xtk_nm)
+            guidance.course_deg
+                - guidance
+                    .xtk_nm
                     .atan2(guidance.distance_nm.min(lookahead))
                     .to_degrees()
         } else {
@@ -540,7 +606,7 @@ impl Flight {
         let c = self.controls;
         let delta = c.altitude_ft - self.altitude;
         let requested = match c.vertical {
-            Vertical::GS => {
+            Vertical::GS | Vertical::GP | Vertical::PROFILE => {
                 let leg = self.active().expect("active GS leg");
                 let distance = leg
                     .guidance(self.pos, self.mag_var, self.cursor)
@@ -555,7 +621,9 @@ impl Flight {
         };
         self.vs = AIRCRAFT.limit_rate(self.altitude, self.speed, requested);
         let change = self.vs * DT / 60.;
-        if c.vertical != Vertical::GS && delta.abs() <= change.abs().max(0.01) {
+        if !matches!(c.vertical, Vertical::GS | Vertical::GP | Vertical::PROFILE)
+            && delta.abs() <= change.abs().max(0.01)
+        {
             self.altitude = c.altitude_ft;
             self.vs = 0.;
             self.controls.vertical = Vertical::ALT;
@@ -597,7 +665,7 @@ impl Flight {
 
     pub fn toga(&mut self) -> Result<(), String> {
         if !self.waiting_toga {
-            return Err("TOGA requires MAP passage and a missed clearance".into());
+            return Err("TOGA requires MAP passage during missed practice".into());
         }
         self.waiting_toga = false;
         self.missed = true;
@@ -610,7 +678,9 @@ impl Flight {
         let index = self.passed.len();
         let leg = &self.route.legs[index];
         let fix = leg.fix.clone();
-        if let Some(r) = &leg.restriction {
+        if let Some(r) = &leg.restriction
+            && !self.reference_only_map()
+        {
             let met = r.met(self.altitude);
             // The independent reference starts at TOGA and follows each
             // assignment. Never rebase it on a pilot's low intermediate crossing.
@@ -663,7 +733,10 @@ impl Flight {
                         Some(format!("{action}{} {}", leg.fix, r.label))
                     })
                     .collect::<Vec<_>>();
-                self.transmit(format!("Go missed. Select TOGA. {}.", steps.join(" → ")));
+                self.transmit(
+                    phraseology::missed(),
+                    format!("Select TOGA. {}.", steps.join(" → ")),
+                );
             }
         } else if self.missed {
             self.select_climb();
@@ -704,18 +777,31 @@ impl Flight {
             }
         }
         let g = leg.guidance(self.pos, self.mag_var, self.cursor);
-        let xtk = g.xtk_nm;
+        let needle = self.needle(&g);
+        let lesson = !self.lesson.log.is_empty();
+        // A heading pilot may monitor the radio while flying a GPS feeder.
+        // The clearance is for the feeder until the final course join.
+        let feeder = self.passed.len() < self.route.final_start;
+        let grade = if feeder && self.controls.lateral == Lateral::HDG {
+            self.gps_needle(&g)
+        } else {
+            needle
+        };
+        let distance = g.distance_nm;
+        let reached = distance <= leg.length;
+        if lesson {
+            self.update_entry(reached, needle);
+        }
+        let leg = &self.route.legs[self.passed.len()];
         let assigned = self.controls.assigned_ft;
-        let approach = (self.lesson.log.len() >= 3 || self.lesson.log.is_empty())
-            && !self.missed
-            && !self.waiting_toga;
+        let approach = (self.lesson.started || !lesson) && !self.missed && !self.waiting_toga;
         // Grade the nominal climb, independently of the pilot's selected bug.
         // Comparing to the destination altitude would penalize every normal climb.
         let reference = if self.missed {
             self.climb_reference = climb_tick(self.climb_reference, assigned);
             Some(self.climb_reference)
         } else if approach {
-            leg.reference(g.distance_nm)
+            leg.reference(distance)
         } else {
             None
         };
@@ -730,16 +816,19 @@ impl Flight {
             self.altitude >= leg.restriction.as_ref().unwrap().target
         } else if self.route.map == Some(self.passed.len()) {
             // Normal fix anticipation must never release TOGA before passing the MAP.
-            g.distance_nm == 0. && self.pos.distance(leg.end) <= 0.1
+            distance == 0. && self.pos.distance(leg.end) <= 0.1
         } else {
             let radius = if leg.hold { 0.12 } else { CAPTURE_NM };
             self.cursor + 1 == leg.path.len() && self.pos.distance(leg.end) <= radius
         };
         let monitoring = !self.waiting_toga
-            && !(approach && self.route.glide_error.is_some() && self.route.map.is_some());
+            && !(approach
+                && (self.route.glide_error.is_some()
+                    || self.panel.is_some() && self.receiver.service.is_none())
+                && self.route.map.is_some());
         if self.wrong_bug.triggered(
             monitoring
-                && (self.missed || reference.is_none())
+                && (self.missed || !lesson && reference.is_none())
                 && (self.controls.altitude_ft - assigned).abs() > 1.,
         ) {
             self.record(format!(
@@ -753,19 +842,29 @@ impl Flight {
         {
             self.record(format!("Off vertical target by {vertical:.0} ft"));
         }
-        if !self.lesson.log.is_empty() {
-            self.lesson_tick(xtk, vertical);
+        let required_source = self
+            .panel
+            .is_some_and(|p| !self.missed && !feeder && p.source != self.receiver.source);
+        let lateral_bad = required_source || grade.fraction().is_none_or(|v| v.abs() > 0.5);
+        if lesson {
+            self.lesson_tick(grade, lateral_bad, vertical, monitoring);
         }
-        if (self.lesson.log.is_empty() || self.lesson.log.len() >= 3)
-            && self
-                .off_course
-                .triggered(!self.waiting_toga && xtk.abs() > 0.5)
-        {
-            self.record(format!(
-                "Off course by {:.2} NM {}",
-                xtk.abs(),
-                if xtk > 0. { "right" } else { "left" }
-            ));
+        if self.off_course.triggered(
+            !self.waiting_toga
+                && (!lesson || self.lesson.established || self.lesson.started)
+                && lateral_bad,
+        ) {
+            self.record(if required_source {
+                "Select the published final source".into()
+            } else if let Some(v) = grade.fraction() {
+                format!(
+                    "Off course by {:.0}% of full scale {}",
+                    100. * v.abs(),
+                    if v > 0. { "right" } else { "left" }
+                )
+            } else {
+                grade.flag.unwrap_or("Navigation signal invalid").into()
+            });
         }
         if captured && !self.waiting_toga {
             if self.active().is_some_and(|leg| {

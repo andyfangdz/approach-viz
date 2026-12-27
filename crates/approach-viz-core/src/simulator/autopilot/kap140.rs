@@ -2,7 +2,7 @@ use super::{Action, Controls, L, Panel, Signals, V};
 
 impl Panel {
     pub(super) fn pressure_offset(self) -> f64 {
-        (self.baro - 29.92) * 1000.
+        (self.baro - super::super::ALTIMETER) * 1000.
     }
     pub(super) fn adjust_baro(&mut self, n: i32) {
         let step = if self.hpa { 1. / 33.86389 } else { 0.01 };

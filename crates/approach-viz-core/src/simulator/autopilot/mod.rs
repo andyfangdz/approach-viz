@@ -55,6 +55,7 @@ pub enum Action {
     SyncHeading,
     SyncAltitude,
     AutoCourse,
+    ToggleSource,
     Heading(f64),
     Course(f64),
     Altitude(f64),
@@ -73,7 +74,8 @@ pub enum Action {
 )]
 pub struct Panel {
     unit: Unit,
-    source: Source,
+    pub(super) source: Source,
+    pub radio: Source,
     pub(super) ap: bool,
     fd: bool,
     yd: bool,
@@ -87,6 +89,7 @@ pub struct Panel {
     armed: Option<Coupling>,
     coupled: Option<Coupling>,
     glide: Option<V>,
+    ils: bool,
     glide_armed: bool,
     alt_armed: bool,
     vnav_armed: bool,
@@ -112,11 +115,12 @@ struct Signals {
     altitude: f64,
     vs: f64,
     course: f64,
-    xtk: f64,
+    cdi: Option<f64>,
     slope: Option<f64>,
     descent: Option<f64>,
     leg: usize,
     on_segment: bool,
+    vertical_signal: bool,
     at_faf: bool,
     missed: bool,
 }
@@ -136,23 +140,39 @@ impl Flight {
         if self.ticks != 0 || self.panel.is_some() {
             return Err("Select a controller before starting".into());
         }
-        let source = match approach {
-            "ILS" | "LOC" | "LDA" | "LDA/DME" => Source::LOC,
-            "LOC/BC" => Source::BC,
-            "RNAV" | "RNAV/RNP" | "GPS" => Source::GPS,
-            "VOR" | "VOR/DME" => Source::VOR,
-            "" => return Err("Missing approach type".into()),
-            _ => Source::NAV,
-        };
-        let glide = match (approach, unit, self.route.glide_error.is_none()) {
-            ("ILS", _, true) => Some(V::GS),
-            ("RNAV" | "RNAV/RNP" | "GPS", Unit::Gfc500, true) => Some(V::GP),
+        let source = Source::for_type(approach);
+        if source == Source::NAV {
+            return Err(format!("Unsupported approach receiver: {approach}"));
+        }
+        if source != self.receiver.source {
+            return Err("Controller and procedure types disagree".into());
+        }
+        if source != Source::GPS
+            && self
+                .receiver
+                .station
+                .as_ref()
+                .is_none_or(|(st, _)| st.width_deg.is_some() != (source != Source::VOR))
+        {
+            return Err(format!(
+                "Missing {source:?} station data. Rebuild the database."
+            ));
+        }
+        let glide = match (
+            self.receiver.service,
+            unit,
+            self.route.glide_error.is_none(),
+        ) {
+            (Some("GS"), _, true) => Some(V::GS),
+            (Some(_), Unit::Gfc500, true) => Some(V::GP),
             _ => None,
         };
         self.panel = Some(Panel {
             unit,
             source,
+            radio: source,
             glide,
+            ils: glide == Some(V::GS),
             ap: true,
             fd: unit == Unit::Gfc500,
             yd: false,
@@ -170,7 +190,7 @@ impl Flight {
             vnav_armed: false,
             vnav_inhibit: None,
             alert_ticks: 0,
-            baro: 29.92,
+            baro: super::ALTIMETER,
             hpa: false,
             baro_ticks: 0,
             vs_ticks: 0,
@@ -207,6 +227,7 @@ impl Flight {
             .profile
             .filter(|(a, b)| a > b && faf.is_some_and(|at| i < at))
             .and_then(|_| leg.reference(g.distance_nm));
+        let needle = self.needle(&g);
         Signals {
             heading: self.heading,
             track: normalize_heading(self.track - self.mag_var),
@@ -215,11 +236,23 @@ impl Flight {
             tas: AIRCRAFT.tas(self.speed, self.altitude),
             altitude: self.altitude,
             vs: self.vs,
-            course: g.course_deg,
-            xtk: g.xtk_nm,
+            course: needle.steering_course,
+            cdi: needle.fraction(),
             slope,
             descent,
             leg: i,
+            vertical_signal: i >= self.route.final_start
+                && !self.missed
+                && !self.waiting_toga
+                && if self.receiver.service == Some("GS") {
+                    self.route
+                        .map
+                        .is_some_and(|m| self.pos.distance(self.route.legs[m].end) <= 10.)
+                } else {
+                    self.receiver.service.is_some()
+                        && needle.phase != "TERM"
+                        && needle.phase != "ENR"
+                },
             on_segment: g.distance_nm <= leg.length,
             at_faf: faf.is_some_and(|at| i + 1 >= at),
             missed: self.missed,
@@ -228,17 +261,26 @@ impl Flight {
 
     pub(super) fn deviation(&self) -> Option<f64> {
         let leg = self.active()?;
-        let profile = match self.panel {
-            Some(p)
-                if self.controls.vertical != V::VNAV
-                    && (p.glide_armed || matches!(self.controls.vertical, V::GP | V::GS)) =>
-            {
-                self.signals().slope
+        if self.receiver.service.is_none() {
+            return None;
+        }
+        let profile = if let Some(p) = self.panel {
+            if self.missed || self.waiting_toga || p.source != p.radio {
+                return None;
             }
-            _ => leg.reference(
+            let s = self.signals();
+            if self.controls.vertical == V::VNAV {
+                s.descent
+            } else if s.cdi.is_some_and(|v| v.abs() <= 1.) && s.vertical_signal {
+                s.slope
+            } else {
+                None
+            }
+        } else {
+            leg.reference(
                 leg.guidance(self.pos, self.mag_var, self.cursor)
                     .distance_nm,
-            ),
+            )
         };
         profile.map(|h| self.altitude - h)
     }
@@ -272,7 +314,12 @@ impl Flight {
         if previous != c.vertical {
             p.capture_ticks = 0;
         }
-        p.capture(&mut c, s);
+        if !matches!(
+            action,
+            Action::ToggleSource | Action::Course(_) | Action::AutoCourse
+        ) {
+            p.capture(&mut c, s);
+        }
         p.limit_targets(&mut c, s.altitude);
         c.validate(s.altitude)?;
         self.panel = Some(p);
@@ -368,9 +415,6 @@ impl Panel {
     pub(super) fn directing(self) -> bool {
         self.fd && !self.ap
     }
-    pub(super) fn vertical_available(self) -> bool {
-        self.glide.is_some()
-    }
     pub(super) fn ias_on_target(self, speed: f64) -> bool {
         (self.ias - speed).abs() <= 1.
     }
@@ -397,17 +441,6 @@ impl Panel {
             ),
             _ => None,
         }
-    }
-    pub(super) fn selected_course(self) -> Option<f64> {
-        self.course.map(|h| {
-            normalize_heading(
-                h + if self.coupled == Some(Coupling::REV) {
-                    180.
-                } else {
-                    0.
-                },
-            )
-        })
     }
     pub(super) fn reverse(self) -> bool {
         // The route already expresses BC in the inbound direction.
@@ -444,6 +477,29 @@ impl Panel {
             Wind(v) => c.wind_kt = v,
             WindFrom(v) => c.wind_from_deg = v,
             Heading(v) => c.heading_deg = normalize_heading(bounded(v, 0., 360.)?),
+            ToggleSource => {
+                if s.missed || self.radio == Source::GPS {
+                    return Err("No alternate source".into());
+                }
+                if self.coupled.is_some() {
+                    c.lateral = L::ROL
+                }
+                self.clear_course(c);
+                self.course = None;
+                self.source = if self.source == Source::GPS {
+                    self.radio
+                } else {
+                    Source::GPS
+                };
+                self.glide = if self.source == Source::LOC && self.ils {
+                    Some(V::GS)
+                } else {
+                    None
+                };
+            }
+            Course(_) if self.source == Source::GPS => {
+                return Err("GPS follows the flight plan".into());
+            }
             Course(v) => self.course = Some(normalize_heading(bounded(v, 0., 360.)?)),
             AutoCourse => self.course = None,
             TurnHeading(n) if self.unit == Unit::Gfc500 => {
@@ -553,11 +609,15 @@ impl Panel {
         } else {
             0.5
         };
+        if self.coupled.is_some() && s.cdi.is_none() {
+            self.clear_course(c);
+            c.lateral = L::ROL;
+        }
         if let Some(mode) = self.armed {
-            let course = self.course.unwrap_or(s.course);
+            let course = s.course;
             let valid =
                 self.unit == Unit::Kap140 || !localizer || diff(s.heading, course).abs() <= 105.;
-            if valid && s.xtk.abs() <= band {
+            if valid && s.cdi.is_some_and(|v| v.abs() <= band) {
                 self.armed = None;
                 self.coupled = Some(mode);
                 c.lateral = if localizer { L::LOC } else { L::NAV };
@@ -565,8 +625,9 @@ impl Panel {
             }
         }
         if self.glide_armed
+            && s.vertical_signal
             && self.coupled == Some(Coupling::APR)
-            && s.xtk.abs() < 1.
+            && s.cdi.is_some_and(|v| v.abs() < 1.)
             && (self.glide != Some(V::GP) || s.at_faf)
             && s.slope
                 .is_some_and(|path| (-25.0..=35.).contains(&(path - s.altitude)))
@@ -599,6 +660,7 @@ impl Panel {
                 }
             }
             V::VS => c.vs_fpm,
+            V::PROFILE => unreachable!("headless route only"),
             V::GS | V::GP => follow(s.slope.expect("validated approach")).min(0.),
             V::VNAV => follow(s.descent.expect("validated VNAV")).min(0.),
             V::LVL => 0.,

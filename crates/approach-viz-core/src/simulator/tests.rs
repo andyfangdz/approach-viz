@@ -4,6 +4,7 @@ use crate::approach_path::{ApproachPathLeg, ApproachWaypoint};
 fn leg(sequence: i32, name: &str, kind: &str) -> route::InputLeg {
     route::InputLeg {
         altitude_lower: None,
+        entry_minimum_ft: None,
         threshold_elevation_ft: None,
         hold_time: None,
         is_map: false,
@@ -35,6 +36,10 @@ fn leg(sequence: i32, name: &str, kind: &str) -> route::InputLeg {
 fn procedure() -> Procedure {
     Procedure {
         lesson: false,
+        procedure_id: Some("R01".into()),
+        approach_type: Some("RNAV".into()),
+        station: None,
+        minima: vec!["LPV".into()],
         missed_legs: None,
         fly_missed: false,
         tch_ft: None,
@@ -235,10 +240,9 @@ fn acknowledgement_is_independent_of_compliance_and_pause() {
     f.acknowledge(0);
     assert_eq!(f.findings.len(), 1);
     fly(&mut f, 99);
-    f.acknowledge(1);
     fly(&mut f, 250);
-    assert_eq!(f.findings.len(), 2);
-    assert_eq!(f.lesson.log.len(), 3);
+    assert_eq!(f.findings.len(), 1);
+    assert_eq!(f.lesson.log.len(), 1);
     assert_eq!(f.report().track.len(), 51);
     assert!(!f.report().complete);
 }
@@ -529,5 +533,233 @@ fn missed_crossing_excuses_only_an_unreachable_lower_bound() {
                 .any(|e| e.message.starts_with("Crossed at ")),
             override_bug
         );
+    }
+}
+
+#[test]
+fn kcdw_apart_localizer_is_outside_standard_coverage_then_pegs_inside_sector() {
+    // 261224 CIFP PI ICDW and terminal coordinates. Turn as in the pilot report.
+    let mut p = procedure();
+    p.procedure_id = Some("L22".into());
+    p.approach_type = Some("LOC".into());
+    p.lesson = true;
+    p.ref_lat = 40.875225;
+    p.ref_lon = -74.28135;
+    p.mag_var = -13.;
+    p.station = Some(navigation::Station {
+        ident: "ICDW".into(),
+        lat: 40.86688888888889,
+        lon: -74.28698888888889,
+        mag_var: -13.,
+        course: 222.6,
+        width_deg: Some(6.),
+        field_elevation_ft: Some(172.),
+    });
+    p.waypoints = [
+        ("APART", 41.09115, -74.25605277777778),
+        ("DOWDY", 41.013083333333334, -74.17724722222222),
+        ("FAAIR", 40.95625833333334, -74.21997222222223),
+    ]
+    .into_iter()
+    .map(|(id, lat, lon)| ApproachWaypoint {
+        id: format!("APT_{id}"),
+        name: id.into(),
+        lat,
+        lon,
+        waypoint_type: "terminal".into(),
+    })
+    .collect();
+    p.transition = Some(vec![leg(10, "APART", "IF"), leg(20, "DOWDY", "TF")]);
+    p.final_legs = vec![leg(10, "DOWDY", "IF"), leg(20, "FAAIR", "CF")];
+    p.final_legs[1].course = Some(223.);
+    let mut f = Flight::new(&p, 3000., 100.).unwrap();
+    f.install(Unit::Kap140, "LOC").unwrap();
+    f.control(Action::Course(223.)).unwrap();
+    f.control(Action::Altitude(2400.)).unwrap();
+    f.acknowledge(0);
+    fly(&mut f, 640);
+    f.control(Action::Heading(176.)).unwrap();
+    fly(&mut f, 470);
+    let snap = f.snapshot();
+    let g = snap.guidance.unwrap();
+    assert_eq!(g.fix, "DOWDY");
+    assert!((g.distance_nm - 5.1).abs() < 0.05 && (g.xtk_nm - 0.44).abs() < 0.02);
+    assert_eq!(snap.gs_error, None);
+    assert_eq!(snap.deviation_ft, None);
+    let n = snap.needle.unwrap();
+    assert_eq!(n.scale, 3.);
+    assert!(n.range_nm.unwrap() > 10.);
+    assert!(n.displacement_nm.abs() > 4.);
+    assert_eq!(n.flag, Some("Outside LOC coverage"));
+    assert_eq!(n.deviation, None);
+    assert_eq!(f.lesson.log.len(), 1);
+    assert_eq!(
+        f.lesson.log[0].message,
+        "N172SP, altimeter two nine nine two, cross APART at or above three thousand, cleared localizer runway two two approach."
+    );
+    assert!(f.findings.is_empty());
+    f.control(Action::APR).unwrap();
+    assert_eq!(f.controls.lateral, Lateral::HDG);
+    f.control(Action::ToggleSource).unwrap();
+    let gps = f.snapshot().needle.unwrap();
+    assert_eq!(gps.scale, 1.);
+    assert!((gps.deviation.unwrap() - 0.44).abs() < 0.02);
+    f.control(Action::ToggleSource).unwrap();
+    let antenna = f.receiver.station.as_ref().unwrap().1;
+    f.pos = antenna.offset(209.6 + 180. + 15., 9.);
+    let pegged = f.snapshot().needle.unwrap();
+    assert!((pegged.fraction().unwrap().abs() - 5.).abs() < 1e-9);
+    f.control(Action::Course(156.)).unwrap();
+    assert_eq!(f.snapshot().needle.unwrap().deviation, pegged.deviation);
+    f.control(Action::NAV).unwrap();
+    assert_eq!(f.controls.lateral, Lateral::HDG);
+    f.pos = antenna.offset(209.6 + 180., 18.1);
+    assert!(f.snapshot().needle.unwrap().flag.is_some());
+    f.pos = antenna.offset(209.6 + 180., 12.);
+    f.step();
+    assert_eq!(f.controls.lateral, Lateral::LOC);
+    f.pos = antenna.offset(209.6 + 180. + 36., 8.);
+    f.step();
+    assert_eq!(f.controls.lateral, Lateral::ROL);
+}
+
+#[test]
+fn vor_obs_to_from_back_course_and_gps_scales() {
+    let mut p = procedure();
+    p.station = Some(navigation::Station {
+        ident: "TST".into(),
+        lat: 40.,
+        lon: -74.,
+        mag_var: -10.,
+        course: 10.,
+        width_deg: None,
+        field_elevation_ft: None,
+    });
+    p.approach_type = Some("VOR/DME".into());
+    let mut f = Flight::new(&p, 2600., 70.).unwrap();
+    f.install(Unit::Gfc500, "VOR/DME").unwrap();
+    for (bearing, from) in [(175., false), (5., true)] {
+        f.pos = Position { x: 0., z: 0. }.offset(bearing, 8.);
+        let n = f.snapshot().needle.unwrap();
+        assert_eq!(n.from, Some(from));
+        assert!((n.fraction().unwrap() - 0.5).abs() < 1e-9);
+    }
+    f.control(Action::Course(15.)).unwrap();
+    assert!(f.snapshot().needle.unwrap().fraction().unwrap().abs() < 1e-9);
+    p.approach_type = Some("LOC/BC".into());
+    p.station.as_mut().unwrap().width_deg = Some(5.);
+    let mut f = Flight::new(&p, 2600., 70.).unwrap();
+    f.install(Unit::Kap140, "LOC/BC").unwrap();
+    f.pos = Position { x: 0., z: 0. }.offset(1., 8.);
+    let n = f.snapshot().needle.unwrap();
+    assert_eq!(n.from, None);
+    assert_eq!(n.course_deg, 10.);
+    assert!((n.fraction().unwrap() - 0.4).abs() < 1e-9);
+    f.control(Action::REV).unwrap();
+    assert_eq!(f.controls.lateral, Lateral::LOC);
+    assert!(f.desired_heading(f.active().unwrap(), 70.) > 192.);
+    p.station = None;
+    p.approach_type = Some("RNAV".into());
+    p.minima = vec!["LNAV".into()];
+    p.final_legs[1].is_final_approach_fix = true;
+    let mut f = Flight::new(&p, 2600., 70.).unwrap();
+    f.install(Unit::Gfc500, "RNAV").unwrap();
+    let faf = f.route.legs[0].end;
+    for (distance, scale) in [(32., 5.), (3., 1.), (1., 0.65), (0., 0.3)] {
+        f.pos = faf.offset(180., distance);
+        f.pos.x = 0.15;
+        let n = f.snapshot().needle.unwrap();
+        assert!((n.scale - scale).abs() < 1e-8);
+        assert!((n.fraction().unwrap() - 0.15 / scale).abs() < 1e-8);
+    }
+    assert_eq!(f.snapshot().service, None);
+    assert_eq!(f.snapshot().gs_error, None);
+}
+
+#[test]
+fn faa_vector_and_published_entry_clearances_and_readbacks() {
+    for (kind, id, name, course) in [
+        ("ILS", "I06-Z", "ILS Zulu runway six", "the localizer"),
+        ("LOC", "L22", "localizer runway two two", "the localizer"),
+        (
+            "RNAV",
+            "R06-Y",
+            "RNAV Yankee runway six",
+            "the final approach course",
+        ),
+    ] {
+        let mut p = procedure();
+        p.approach_type = Some(kind.into());
+        p.procedure_id = Some(id.into());
+        let v = phraseology::clearance(&p, "DOWDY", 2400., false, Some((4.1, 243.))).unwrap();
+        assert_eq!(
+            v.message,
+            format!(
+                "N172SP, altimeter two nine nine two, four miles from DOWDY, turn right heading two four three, maintain two thousand four hundred until established on {course}, cleared {name} approach."
+            )
+        );
+        assert_eq!(
+            v.readback,
+            format!(
+                "N172SP, right heading two four three, two thousand four hundred until established, cleared {name} approach."
+            )
+        );
+        let direct = phraseology::clearance(&p, "APART", 3000., true, None).unwrap();
+        assert_eq!(
+            direct.message,
+            format!(
+                "N172SP, altimeter two nine nine two, cross APART at or above three thousand, cleared {name} approach."
+            )
+        );
+        assert_eq!(
+            direct.readback,
+            format!("N172SP, cross APART at or above three thousand, cleared {name} approach.")
+        );
+    }
+    let go = phraseology::missed();
+    assert_eq!(
+        go.message,
+        "N172SP, go around, fly the published missed approach."
+    );
+    assert_eq!(
+        go.readback,
+        "N172SP, going around, flying the published missed approach."
+    );
+}
+
+#[test]
+fn direct_entry_respects_exact_altitudes_ceilings_and_windows() {
+    for constraint in ["at", "-", "between"] {
+        let mut p = procedure();
+        p.lesson = true;
+        let first = &mut p.final_legs[0];
+        first.altitude = Some(3000.);
+        first.altitude_constraint = Some(constraint.into());
+        first.altitude_lower = (constraint == "between").then_some(2500.);
+        let mut f = Flight::new(&p, 3200., 70.).unwrap();
+        let tx = &f.lesson.log[0];
+        assert_eq!(
+            tx.message,
+            "N172SP, altimeter two nine nine two, cross A at three thousand, cleared RNAV runway one approach."
+        );
+        assert_eq!(
+            tx.readback,
+            "N172SP, cross A at three thousand, cleared RNAV runway one approach."
+        );
+        fly(&mut f, 820);
+        assert_eq!(f.restriction_misses, 1);
+        assert!(
+            f.findings
+                .iter()
+                .any(|e| e.message == "Crossed above 3000 ft")
+        );
+        if constraint != "at" {
+            let lower = Flight::new(&p, 2700., 70.).unwrap();
+            assert!(
+                lower.lesson.log[0]
+                    .message
+                    .contains("at two thousand seven hundred,")
+            );
+        }
     }
 }

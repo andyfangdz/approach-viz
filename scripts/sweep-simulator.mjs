@@ -91,7 +91,9 @@ function verifyCrossings(id, expected, crossings, end, toga, isStepped) {
 
 let total = 0,
   completed = 0,
-  guided = 0;
+  guided = 0,
+  gs = 0,
+  gp = 0;
 for (const r of db
   .prepare(
     "select airport_id,procedure_id,data_json,lat,lon,mag_var from approaches join airports on airports.id=airport_id where source='cifp'"
@@ -100,7 +102,9 @@ for (const r of db
   const id = r.airport_id + '/' + r.procedure_id;
   if (filters.length && !filters.includes(id)) continue;
   total++;
-  const { finalLegs, missedLegs, tchFt } = JSON.parse(r.data_json);
+  const { finalLegs, missedLegs, tchFt, type, minima, station, procedureId } = JSON.parse(
+    r.data_json
+  );
   const ids = new Set(
     [...finalLegs, ...missedLegs]
       .flatMap((l) => [l.waypointId, l.rfCenterWaypointId])
@@ -108,6 +112,10 @@ for (const r of db
       .flatMap((key) => [key, key.split('_').at(-1)])
   );
   const input = {
+    approachType: type,
+    minima: minima ?? [],
+    station,
+    procedureId,
     refLat: r.lat,
     refLon: r.lon,
     magVar: r.mag_var,
@@ -167,13 +175,16 @@ for (const r of db
   }
   try {
     assert.ok(!invalid, id + ' accepted an invalid missed climb');
-    const { controls, gsError } = flight.snapshot();
-    if (filters.length) console.log(id, gsError ?? 'GS');
+    const { controls, gsError, service, profileValid } = flight.snapshot();
+    // A profile is a headless trajectory reference even where no GS or GP exists.
+    const vertical = !profileValid ? 'ALT' : !service ? 'PROFILE' : service === 'GS' ? 'GS' : 'GP';
+    if (filters.length) console.log(id, gsError ?? service ?? 'Lateral only');
     flight.apply({
       ...controls,
       lateral: 'NAV',
-      vertical: gsError ? 'ALT' : 'GS',
-      altitudeFt: gsError ? (missedLegs[0].altitude ?? controls.altitudeFt) : controls.altitudeFt
+      vertical,
+      altitudeFt:
+        vertical === 'ALT' ? (missedLegs[0].altitude ?? controls.altitudeFt) : controls.altitudeFt
     });
     let done = false;
     let toga;
@@ -202,11 +213,23 @@ for (const r of db
     assert.equal(crossings.length, restrictions.length, id);
     verifyCrossings(id, restrictions, crossings, end, toga, isStepped);
     completed++;
-    if (!gsError) guided++;
-    else increment(unavailable, gsError);
+    if (profileValid) guided++;
+    if (vertical === 'GS') gs++;
+    else if (vertical === 'GP') gp++;
+    else increment(unavailable, gsError ?? 'Lateral only');
   } finally {
     flight.free();
   }
 }
-console.log({ total, completed, guided, missed, rejected, unavailable, stepped });
+console.log({
+  total,
+  completed,
+  validatedProfiles: guided,
+  gs,
+  gp,
+  missed,
+  rejected,
+  unavailable,
+  stepped
+});
 db.close();

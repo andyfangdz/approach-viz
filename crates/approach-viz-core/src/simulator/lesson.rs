@@ -8,7 +8,9 @@ use super::*;
 )]
 pub struct Transmission {
     time_s: f64,
-    message: String,
+    pub message: String,
+    pub readback: String,
+    pub hint: String,
     acknowledged_s: Option<f64>,
     late: bool,
     violation: bool,
@@ -18,7 +20,11 @@ pub struct Transmission {
 #[derive(Default)]
 pub(super) struct Lesson {
     pub log: Vec<Transmission>,
-    heading: f64,
+    vector: Option<f64>,
+    pub established: bool,
+    pub started: bool,
+    crossing: Option<(String, route::Bounds)>,
+    max_cdi: Option<f64>,
     speed: f64,
     pub track: Vec<[f64; 4]>,
     max_xtk: f64,
@@ -39,6 +45,7 @@ pub struct Report<'a> {
     pub score: u32,
     pub complete: bool,
     pub max_xtk_nm: Option<f64>,
+    pub max_cdi: Option<f64>,
     pub max_vertical_ft: Option<f64>,
     pub lateral: u32,
     pub vertical: u32,
@@ -52,10 +59,12 @@ pub struct Report<'a> {
 }
 
 impl Flight {
-    pub(super) fn transmit(&mut self, message: String) {
+    pub(super) fn transmit(&mut self, call: phraseology::Call, hint: String) {
         self.lesson.log.push(Transmission {
             time_s: self.ticks as f64 * DT,
-            message,
+            message: call.message,
+            readback: call.readback,
+            hint,
             acknowledged_s: None,
             late: false,
             violation: false,
@@ -63,20 +72,102 @@ impl Flight {
         });
     }
 
-    pub(super) fn begin_lesson(&mut self) {
+    pub(super) fn begin_lesson(&mut self, p: &Procedure) -> Result<(), String> {
         let c = self.controls;
-        self.lesson.heading = c.heading_deg;
         self.lesson.speed = c.speed_kt;
-        self.transmit(format!(
-            "Fly heading {:03.0}°, maintain {:.0} ft and {:.0} kt.",
-            c.heading_deg, c.assigned_ft, c.speed_kt
-        ));
-        let (sin, cos) = self.route.legs[0].course_true.to_radians().sin_cos();
-        // Give even short first legs room for the vectors before the initial fix.
-        let tas = super::AIRCRAFT.tas(c.speed_kt, self.altitude);
-        self.pos.x -= sin * tas / 45.;
-        self.pos.z += cos * tas / 45.;
+        let leg = &self.route.legs[0];
+        let first = &p.transition.as_ref().unwrap_or(&p.final_legs)[0];
+        let course = leg.course_true;
+        let run_in = AIRCRAFT.tas(c.speed_kt, self.altitude) / 45.;
+        self.pos = self.route.start.offset(course + 180., run_in);
+        // Only vector onto a straight inbound segment outside the approach
+        // gate. Otherwise the exercise is already inbound direct to the IF/IAF.
+        let vector = p.transition.is_none()
+            && self.route.faf.is_some_and(|at| {
+                let legs = &self.route.legs[..at];
+                legs.iter().all(|l| {
+                    matches!(l.kind.as_str(), "CF" | "TF")
+                        && (normalize_heading(l.course_true - course + 180.) - 180.).abs() < 3.
+                }) && legs.iter().map(|l| l.length).sum::<f64>() >= 3.
+            });
+        let intercept = if vector {
+            // Start left of course. A 20-degree right intercept now converges
+            // outside the IF instead of turning away from a centered needle.
+            self.pos = self
+                .pos
+                .offset(course - 90., (run_in - 0.4) * 20_f64.to_radians().tan());
+            let heading = normalize_heading(c.heading_deg + 20.);
+            self.lesson.vector = Some(heading);
+            Some((self.pos.distance(self.route.start), heading))
+        } else {
+            None
+        };
+        let floor = first.entry_minimum_ft.unwrap_or(c.assigned_ft);
+        let mut bounds = first
+            .restriction(None)?
+            .map_or(route::Bounds(floor, f64::INFINITY), |r| r.bounds);
+        if bounds.0 > self.altitude {
+            return Err(format!(
+                "Start at or above {} ft for {}",
+                bounds.0, first.waypoint_name
+            ));
+        }
+        // The vector holds altitude to intercept just outside the IF.
+        if vector && self.altitude > bounds.1 {
+            return Err(format!(
+                "Start at or below {} ft for the vector to {}",
+                bounds.1, first.waypoint_name
+            ));
+        }
+        // A ceiling or window is not a minimum. On a direct entry assign
+        // a specific crossing within it, never higher than the starting altitude.
+        if !vector && bounds.1.is_finite() {
+            let assigned = bounds.target(self.altitude);
+            bounds = route::Bounds(assigned, assigned);
+        }
+        self.lesson.crossing = Some((first.waypoint_name.clone(), bounds));
+        let hint = if p.transition.is_some() && self.receiver.source != autopilot::Source::GPS {
+            "Fly the feeder with GPS NAV or HDG. Select the radio for final."
+        } else if self.receiver.service.is_some() && self.route.glide_error.is_none() {
+            "Arm APR. Fly published crossings until vertical capture."
+        } else {
+            "Use NAV or APR for lateral guidance. Manage altitude with ALT or VS."
+        };
+        self.transmit(
+            phraseology::clearance(
+                p,
+                &first.waypoint_name,
+                if vector { self.altitude } else { bounds.0 },
+                bounds.1.is_infinite(),
+                intercept,
+            )?,
+            hint.into(),
+        );
         self.lesson.track.push(self.sample());
+        Ok(())
+    }
+
+    pub(super) fn update_entry(&mut self, reached: bool, needle: Needle) {
+        if !self.lesson.started && reached {
+            self.lesson.started = true;
+            if let Some((fix, bounds)) = self.lesson.crossing.take()
+                && (bounds.target(self.altitude) - self.altitude).abs() > 100.
+            {
+                self.restriction_misses += 1;
+                self.findings.push(Finding {
+                    fix,
+                    time_s: self.ticks as f64 * DT,
+                    message: if self.altitude < bounds.0 {
+                        format!("Crossed below {} ft", bounds.0)
+                    } else {
+                        format!("Crossed above {} ft", bounds.1)
+                    },
+                });
+            }
+        }
+        if self.lesson.vector.is_none() || needle.fraction().is_some_and(|v| v.abs() <= 0.5) {
+            self.lesson.established = true;
+        }
     }
 
     pub fn acknowledge(&mut self, index: usize) {
@@ -85,84 +176,62 @@ impl Flight {
         }
     }
 
-    pub(super) fn lesson_tick(&mut self, xtk: f64, vertical_error: f64) {
-        let base = self.lesson.heading;
-        let turn = normalize_heading(base + 20.);
-        if self.ticks == 250 {
-            self.transmit(format!(
-                "Turn right heading {turn:03.0}° for intercept. Maintain altitude and speed."
-            ));
-        } else if self.ticks == 500 {
-            if self.panel.is_some_and(Panel::vertical_available) {
-                self.transmit(
-                    "Cleared approach. Select APR. Fly published crossings until vertical capture."
-                        .into(),
-                );
-            } else if self.panel.is_none() && self.route.glide_error.is_none() {
-                self.transmit("Cleared approach. Intercept with NAV or LOC and select GS for vertical guidance.".into());
-            } else if self.route.map.is_some() {
-                self.transmit("Cleared approach. Intercept with NAV or LOC. Use ALT or VS for published crossings.".into());
-            } else {
-                self.transmit("Cleared approach. Turn left to intercept with NAV or LOC. Maintain assigned altitude.".into());
-            }
-        }
+    pub(super) fn lesson_tick(
+        &mut self,
+        needle: Needle,
+        lateral_bad: bool,
+        vertical_error: f64,
+        monitor_vertical: bool,
+    ) {
         let c = self.controls;
         let count = self.lesson.log.len();
-        let Some(tx) = self.lesson.log.last_mut() else {
-            return;
-        };
+        let tx = self.lesson.log.last_mut().unwrap();
         let age = self.ticks - (tx.time_s * 10.).round() as u64;
         let late = age > 150 && tx.acknowledged_s.is_none() && !tx.late;
         tx.late |= late;
-        let error = |h: f64, target: f64| (normalize_heading(h - target + 180.) - 180.).abs();
-        let target = if count == 1 { base } else { turn };
-        let aligned = if count <= 2 {
-            self.panel.is_none_or(|p| p.ap)
-                && c.lateral == Lateral::HDG
-                && error(c.heading_deg, target) <= 1.
-                && (age < 200 || error(self.heading, target) <= 10.)
-        } else if let Some(panel) = self.panel {
-            panel.compliant(c) && (count != 4 || self.missed)
+        let heading = |h: f64| (normalize_heading(c.heading_deg - h + 180.) - 180.).abs() <= 1.;
+        let tracking = self
+            .panel
+            .map_or(c.lateral != Lateral::HDG, |p| p.compliant(c));
+        let aligned = if self.missed || self.waiting_toga {
+            self.missed && tracking && (c.altitude_ft - c.assigned_ft).abs() <= 1.
+        } else if let Some(h) = self.lesson.vector.filter(|_| !self.lesson.established) {
+            c.lateral == Lateral::HDG && heading(h) && self.panel.is_none_or(|p| p.ap)
         } else {
-            c.lateral != Lateral::HDG
-                && (if count == 4 {
-                    self.missed
-                } else {
-                    self.route.glide_error.is_some() || c.vertical == Vertical::GS
-                })
+            !lateral_bad
         };
         let speed = if self.missed {
-            super::AIRCRAFT.climb(self.altitude).0
+            AIRCRAFT.climb(self.altitude).0
         } else {
             self.lesson.speed
         };
         let correct = aligned
             && (self.speed - speed).abs() <= 5.
-            && (if c.vertical == Vertical::IAS {
+            && if c.vertical == Vertical::IAS {
                 self.panel.is_some_and(|p| p.ias_on_target(speed))
             } else {
                 (c.speed_kt - speed).abs() <= 1.
-            })
-            && ((count == 3 && self.route.map.is_some())
-                || (c.altitude_ft - c.assigned_ft).abs() <= 1.);
+            };
         tx.complied |= age >= 100 && correct;
         let bust = age >= 200 && !correct && !tx.violation;
         tx.violation |= bust;
         if late {
-            self.record(format!("ATC {count}: no acknowledgement within 15 seconds"));
+            self.record(format!(
+                "Call {count}: readback overdue (15 s exercise limit)"
+            ))
         }
         if bust {
-            self.record(format!("ATC {count}: check assigned modes, speed and bugs"));
+            self.record(format!("Exercise {count}: check course, speed and bugs"))
         }
-        if count >= 3 && !self.waiting_toga {
-            self.lesson.max_xtk = self.lesson.max_xtk.max(xtk.abs());
+        if (self.lesson.established || self.lesson.started) && !self.waiting_toga {
+            if let Some(v) = needle.fraction() {
+                self.lesson.max_cdi = Some(self.lesson.max_cdi.unwrap_or(0.).max(v.abs()));
+                self.lesson.max_xtk = self.lesson.max_xtk.max(needle.displacement_nm.abs());
+            }
             self.lesson.lateral_ticks += 1;
-            self.lesson.lateral_bad += u64::from(xtk.abs() > 0.5);
+            self.lesson.lateral_bad += u64::from(lateral_bad);
         }
-        if self.missed
-            || count < 3
-            || (count == 3 && (self.route.map.is_none() || self.route.glide_error.is_none()))
-        {
+        if monitor_vertical {
             self.lesson.max_vertical = self.lesson.max_vertical.max(vertical_error.abs());
             self.lesson.altitude_ticks += 1;
             self.lesson.vertical_bad += u64::from(vertical_error.abs() > 100.);
@@ -189,7 +258,7 @@ impl Flight {
         let vertical = points(l.altitude_ticks - l.vertical_bad, l.altitude_ticks, 20);
         let altitude = points(l.altitude_ticks - l.altitude_bad, l.altitude_ticks, 10)
             .saturating_sub(self.restriction_misses * 2);
-        let count = l.log.len().max(3) as u64;
+        let count = l.log.len().max(1) as u64;
         let readback = points(
             l.log
                 .iter()
@@ -221,7 +290,8 @@ impl Flight {
             .collect();
         Report {
             score,
-            max_xtk_nm: (l.lateral_ticks > 0).then_some(l.max_xtk),
+            max_cdi: l.max_cdi,
+            max_xtk_nm: l.max_cdi.map(|_| l.max_xtk),
             max_vertical_ft: (l.altitude_ticks > 0).then_some(l.max_vertical),
             complete,
             lateral,

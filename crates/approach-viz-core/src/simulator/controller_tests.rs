@@ -3,6 +3,18 @@ use Action::*;
 
 fn flight(unit: Unit, kind: &str) -> Flight {
     let mut p = procedure();
+    p.approach_type = Some(kind.into());
+    if kind == "ILS" {
+        p.station = Some(navigation::Station {
+            ident: "ITST".into(),
+            lat: 40.02,
+            lon: -74.,
+            mag_var: -12.,
+            course: 12.,
+            width_deg: Some(5.),
+            field_elevation_ft: Some(0.),
+        });
+    }
     let mut map = p.final_legs.pop().unwrap();
     map.is_missed_approach = true;
     map.is_map = true;
@@ -22,7 +34,7 @@ fn flight(unit: Unit, kind: &str) -> Flight {
 #[test]
 fn kap_apr_holds_heading_then_captures_localizer_then_glideslope() {
     let mut f = flight(Unit::Kap140, "ILS");
-    f.pos.x = 0.7;
+    f.pos.x = 0.45;
     f.control(Heading(342.)).unwrap();
     f.control(APR).unwrap();
     assert_eq!(f.controls.lateral, Lateral::HDG);
@@ -131,7 +143,7 @@ fn atc_checks_pilot_power_and_disconnect_for_both_panels() {
     for unit in [Unit::Gfc500, Unit::Kap140] {
         for action in [Power(85.), AP] {
             let mut f = flight(unit, "ILS");
-            f.begin_lesson();
+            f.begin_lesson(&procedure()).unwrap();
             f.acknowledge(0);
             f.control(action).unwrap();
             fly(&mut f, 205);
@@ -193,7 +205,7 @@ fn gfc_vnav_override_retains_arm_without_immediate_recapture() {
 fn panel_targets_and_director_respect_high_altitude_performance() {
     for unit in [Unit::Kap140, Unit::Gfc500] {
         let mut f = Flight::new(&procedure(), 8000., 72.).unwrap();
-        f.install(unit, "ILS").unwrap();
+        f.install(unit, "RNAV").unwrap();
         let max = f.snapshot().max_kias;
         for speed in [64., max + 1., f64::NAN] {
             assert!(f.control(Power(speed)).is_err());
@@ -230,4 +242,48 @@ fn panel_targets_and_director_respect_high_altitude_performance() {
         f.control(Heading(20.)).unwrap();
         assert_eq!(f.controls.heading_deg, 20.);
     }
+}
+
+#[test]
+fn validated_profile_alone_cannot_arm_vertical_or_command_a_threshold_crossing() {
+    let mut f = flight(Unit::Gfc500, "RNAV");
+    assert_eq!(f.snapshot().service, Some("LPV"));
+    assert_eq!(f.snapshot().deviation_ft, None);
+    f.control(APR).unwrap();
+    fly(&mut f, 3500);
+    let n = f.snapshot().needle.unwrap();
+    assert_eq!(n.phase, "LPV");
+    assert!(n.scale < 0.3 && n.scale > 350. / 6076.12);
+
+    let mut p = procedure();
+    let mut map = p.final_legs.pop().unwrap();
+    map.is_missed_approach = true;
+    map.is_map = true;
+    map.altitude = Some(50.);
+    map.threshold_elevation_ft = Some(0.);
+    map.vertical_angle_deg = Some(3.);
+    p.tch_ft = Some(50.);
+    p.missed_legs = Some(vec![map]);
+    p.final_legs[1].altitude = Some(1960.);
+    p.final_legs[1].is_final_approach_fix = true;
+    p.minima = vec!["LNAV".into()];
+    let mut f = Flight::new(&p, 1960., 70.).unwrap();
+    assert!(f.snapshot().profile_valid);
+    assert!(
+        f.apply(Controls {
+            vertical: Vertical::GP,
+            ..f.controls
+        })
+        .is_err()
+    );
+    f.install(Unit::Gfc500, "RNAV").unwrap();
+    f.control(APR).unwrap();
+    fly(&mut f, 3400);
+    let state = f.snapshot();
+    assert_eq!(state.guidance.unwrap().restriction, None);
+    assert_eq!(state.deviation_ft, None);
+    assert_eq!(state.controls.vertical, Vertical::ALT);
+    assert_eq!(state.gs_error, None);
+    assert_eq!(fly(&mut f, 4000), 1);
+    assert_eq!(f.restriction_misses, 0);
 }
