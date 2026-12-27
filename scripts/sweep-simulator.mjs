@@ -14,6 +14,10 @@ const points = new Map(
 );
 const rejected = {},
   unavailable = {};
+// Keep the original headless test condition for comparisons. It supplies
+// no published entry restriction and is never passed to a cockpit lesson.
+const testAltitudeFt = 3000;
+const missingEntryAltitude = [];
 const filters = process.argv.slice(2);
 const increment = (obj, key) => {
   obj[key] = (obj[key] ?? 0) + 1;
@@ -161,7 +165,9 @@ for (const r of db
   }
   let flight;
   try {
-    flight = new ProcedureFlight(input, finalLegs[0]?.altitude ?? 3000, aircraft.approachKias);
+    const entry = finalLegs[0];
+    if (entry && entry.altitude == null) missingEntryAltitude.push(id);
+    flight = new ProcedureFlight(input, entry?.altitude ?? testAltitudeFt, aircraft.approachKias);
   } catch (error) {
     const reason = String(error)
       .replace(/^Cannot fly procedure: /, '')
@@ -224,6 +230,7 @@ for (const r of db
 console.log({
   total,
   completed,
+  missingEntryAltitude: { testAltitudeFt, procedures: missingEntryAltitude },
   validatedProfiles: guided,
   gs,
   gp,
