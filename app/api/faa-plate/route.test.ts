@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { NextRequest } from 'next/server';
 import {
   PLATE_CACHE_PREFIX,
+  normalizeDtppCycle,
   cacheFirstPlateRequest,
   cleanupObsoletePlateCaches,
   type PlateCacheLike,
@@ -446,4 +447,19 @@ describe('faa plate proxy upstream bounds', () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-length'), String(1024 * 1024));
   });
+});
+
+test('effective dates resolve to ordinal AIRAC directories and cache cycles', async (t) => {
+  assert.equal(normalizeDtppCycle('261126'), '2612');
+  assert.equal(normalizeDtppCycle('261224'), '2613');
+  assert.equal(normalizeDtppCycle('270121'), '2701');
+  assert.equal(normalizeDtppCycle('261225'), null);
+  assert.equal(normalizeDtppCycle('2613'), '2613');
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response(pdfBytes('CDW')));
+  const response = await GET(makeRequest({ cycle: '261224', file: '05275L22.PDF' }));
+  assert.equal(response.status, 200);
+  assert.equal(
+    String(upstream.mock.calls[0].arguments[0]),
+    'https://aeronav.faa.gov/d-tpp/2613/05275L22.PDF'
+  );
 });

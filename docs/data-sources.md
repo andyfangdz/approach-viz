@@ -41,6 +41,7 @@ External data feeds and their ingestion paths.
 ## FAA Approach Plates (PDF)
 
 - Live source: `aeronav.faa.gov/d-tpp/<cycle>/<plate_file>`.
+- `lib/dtpp-cycle.ts` resolves YYMMDD AIRAC effective dates to ordinal YYCC directories (261224 → 2613) for database plate matches, the proxy and service-worker caches. Already numbered directories are preserved.
 - Preserved historical source: exact geo-referenced PDF bytes in `fixtures/historical-approaches/plates/`, identified and hash-validated by the adjacent schema-v2 historical fixtures and explicitly included in Next server output tracing. The clients continue extracting `/GPTS` and `/LPTS` from those real PDF bytes; no georeference coordinates are copied into JSON.
 - Served through same-origin route `app/api/faa-plate/route.ts` to avoid browser CORS. Exact preserved cycle/filename keys are resolved locally before the route attempts a live FAA fetch.
 - The proxy returns a strong `ETag` computed as `"sha256-<hex>"` over the served PDF bytes (not the upstream CDN's validator, which varies by edge), forwards `Last-Modified`, and answers a weak-comparison `If-None-Match` match with `304 Not Modified` so revalidation does not re-send the full plate.

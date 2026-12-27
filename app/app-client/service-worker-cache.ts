@@ -1,15 +1,10 @@
 'use client';
 
+import { normalizeDtppCycle } from '@/lib/dtpp-cycle';
 const SERVICE_WORKER_PATH = '/service-worker.js';
 const SET_DTPP_CYCLE_MESSAGE = 'approach-viz:set-dtpp-cycle';
 
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
-
-function normalizeCycle(rawCycle: string | null | undefined): string | null {
-  const digits = String(rawCycle || '').replace(/[^\d]/g, '');
-  if (digits.length < 4) return null;
-  return digits.slice(0, 4);
-}
 
 function canUseServiceWorker(): boolean {
   return globalThis.window !== undefined && 'serviceWorker' in navigator;
@@ -60,7 +55,7 @@ export interface ServiceWorkerCacheDebugSnapshot {
 export async function getServiceWorkerCacheDebugSnapshot(
   rawCycle: string | null | undefined
 ): Promise<ServiceWorkerCacheDebugSnapshot> {
-  const cycle = normalizeCycle(rawCycle);
+  const cycle = normalizeDtppCycle(rawCycle);
   if (!canUseServiceWorker()) {
     return {
       supported: false,
@@ -87,7 +82,7 @@ export async function getServiceWorkerCacheDebugSnapshot(
 
 export function syncServiceWorkerDtppCycle(rawCycle: string | null | undefined): void {
   if (!canUseServiceWorker()) return;
-  const cycle = normalizeCycle(rawCycle);
+  const cycle = normalizeDtppCycle(rawCycle);
   if (!cycle) return;
 
   ensureServiceWorkerCacheRegistration();
