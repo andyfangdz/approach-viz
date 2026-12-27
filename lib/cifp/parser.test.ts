@@ -278,3 +278,30 @@ test('airspace records cannot supply procedure legs', () => {
   const airspace = fixtureContent.replaceAll('SUSAP KTEB', 'SUSAU KTEB');
   assert.equal(parseCIFP(airspace).approaches.has('KTEB'), false);
 });
+
+test('keeps both between bounds and rejects missing, malformed or reversed bounds', () => {
+  const record =
+    'SCANP PABTPAFS02   AJEVUM 020BTT  PAD 0V       TF                                 B 0600004500                      0 DS   061572201';
+  const leg = parseCIFP(record).approaches.get('PABT')?.[0].transitions.get('JEVUM')?.[0];
+  assert.equal(leg?.altitudeConstraint, 'between');
+  assert.equal(leg.altitude, 6000);
+  assert.equal(leg.altitudeLower, 4500);
+  for (const invalid of ['     ', '04A00', '07500']) {
+    assert.throws(() => parseCIFP(record.replace('04500', invalid)), /altitude/);
+  }
+});
+
+test('distinguishes the MAP from the missed climb and reads the signed crossing altitude and angle', () => {
+  const [map, climb] = getApproach('KTEB', 'R06-Y').missedLegs;
+  assert.equal(map.isMap, true);
+  assert.equal(map.verticalAngleDeg, 3);
+  assert.equal(map.altitude, 58);
+  assert.equal(climb.isMap, false);
+  const line =
+    'SUSAP KCLRK2FR08   R      030RW08 K2PG0GY M 031TF                                   -0145             -304          B PS   517082406';
+  const below = parseCIFP(line).approaches.get('KCLR')?.[0].missedLegs[0];
+  assert.equal(below?.altitude, -145);
+  assert.equal(below.altitudeConstraint, 'at');
+  assert.equal(below.verticalAngleDeg, 3.04);
+  assert.throws(() => parseCIFP(line.replace('-304', '-3x4')), /vertical angle/);
+});

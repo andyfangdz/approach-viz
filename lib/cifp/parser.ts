@@ -17,6 +17,9 @@ export interface ApproachLeg {
   waypointName: string;
   pathTerminator: string;
   altitude?: number;
+  // B publishes the upper bound first, then the lower bound.
+  altitudeLower?: number;
+  isMap?: boolean;
   altitudeConstraint?: '+' | '-' | 'at' | 'between';
   course?: number;
   distance?: number;
@@ -29,7 +32,7 @@ export interface ApproachLeg {
   holdTurnDirection?: 'L' | 'R';
   rfCenterWaypointId?: string;
   rfTurnDirection?: 'L' | 'R';
-  // Optional vertical angle used by rendering; sourced outside CIFP parser.
+  // Positive descent angle from the MAP record or reference enrichment at the FAF.
   verticalAngleDeg?: number;
   // RNP/level-of-service values parsed from approach continuation records.
   rnpServiceLevels?: number[];
@@ -118,6 +121,8 @@ const FIELD = {
   approachDistance: [74, 78],
   approachAltitudeDescription: [82, 83],
   approachAltitude: [84, 89],
+  approachAltitude2: [89, 94],
+  approachVerticalAngle: [102, 106],
 
   // Procedure data continuation (Continuation 2 / application type W)
   // level-of-service RNP slots: authorization flag + 3 digits.
@@ -218,27 +223,15 @@ function parseAltitude(
   if (!alt || alt.trim() === '') return null;
 
   const trimmed = alt.trim();
-  const explicitConstraint = description || trimmed[0];
-  const constraint =
-    explicitConstraint === 'B'
-      ? 'between'
-      : explicitConstraint === '+'
-        ? '+'
-        : explicitConstraint === '-'
-          ? '-'
-          : 'at';
-
-  // Altitude fields can be either plain 5-digit values (e.g. 10000) or
-  // signed values with spacing (e.g. "+ 8500"). Parse the numeric portion
-  // without assuming the first character is always a constraint marker.
-  const digits = trimmed.replace(/[^\d]/g, '');
-  if (!digits) return null;
-  const value = parseInt(digits, 10);
-  if (!Number.isFinite(value)) return null;
-
+  if (!/^-?\d+$/.test(trimmed)) throw new Error(`Malformed CIFP altitude ${alt}`);
   return {
-    value, // ARINC 424 stores altitude in feet
-    constraint
+    value: Number(trimmed),
+    constraint:
+      description === 'B'
+        ? 'between'
+        : description === '+' || description === '-'
+          ? description
+          : 'at'
   };
 }
 
@@ -646,6 +639,23 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     // Missed approach indicator can appear in adjacent descriptor slots.
     const isMissedApproach = descriptor1 === 'M' || descriptor2 === 'M';
     const altitude = parseAltitude(altitudeText, record.altitudeDescription);
+    const altitudeLower =
+      record.altitudeDescription === 'B'
+        ? parseAltitude(sliceField(line, FIELD.approachAltitude2), '')?.value
+        : undefined;
+    if (
+      record.altitudeDescription === 'B' &&
+      (!altitude || altitudeLower === undefined || altitudeLower >= altitude.value)
+    ) {
+      throw new Error(`Invalid between altitudes at ${airportId} ${procedureId} ${sequence}`);
+    }
+    // The MAP terminates the descent. Its M is one column after the M
+    // that marks the start of the missed procedure. Keep the shared split.
+    const isMap = descriptor2 === 'M';
+    const angle = isMap ? trimmedField(line, FIELD.approachVerticalAngle) : '';
+    if (angle && !/^(-\d{3}|000)$/.test(angle)) {
+      throw new Error(`Malformed MAP vertical angle at ${airportId} ${procedureId} ${sequence}`);
+    }
     const isHold = pathTerminator.startsWith('H');
     const isArcLeg = pathTerminator === 'RF' || pathTerminator === 'AF';
     const holdCourse = isHold ? course : undefined;
@@ -665,6 +675,9 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       waypointName,
       pathTerminator,
       altitude: altitude?.value,
+      altitudeLower,
+      isMap,
+      verticalAngleDeg: Number(angle) < 0 ? -Number(angle) / 100 : undefined,
       altitudeConstraint: altitude?.constraint,
       course,
       distance,
