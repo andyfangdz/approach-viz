@@ -172,6 +172,8 @@ export type Command =
 
 export const RATES = [0.5, 1, 1.5, 2, 3, 5, 10, 30, 60];
 
+export const STEP_MS = 100;
+
 export class Playback {
   running = false;
   rate = 1;
@@ -189,8 +191,8 @@ export class Playback {
     if (!this.running) return;
     this.remainderMs += Math.min(now - this.previous, 250) * this.rate;
     this.previous = now;
-    while (this.remainderMs >= 100) {
-      this.remainderMs -= 100;
+    while (this.remainderMs >= STEP_MS) {
+      this.remainderMs -= STEP_MS;
       if (this.step()) {
         this.complete = true;
         this.running = false;

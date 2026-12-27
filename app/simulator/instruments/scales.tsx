@@ -8,12 +8,13 @@ export const heading = (deg: number) =>
   String(((Math.round(deg) % 360) + 360) % 360).padStart(3, '0') + '°';
 
 export const radians = Math.PI / 180;
-export const pitch = (f: Update) => Math.atan2(f.vsFpm, (f.tasKt * 6076.12) / 60) / radians;
+export const pitch = (f: Update, vs = f.vsFpm) =>
+  Math.atan2(vs, (f.tasKt * 6076.12) / 60) / radians;
 // Flight::move_aircraft relates coordinated bank to heading rate in degrees/second.
 const turnFactor = (kt: number) => (kt * 0.514444 * radians) / 9.80665;
 export const turnRate = (f: Update) => Math.tan(f.bankDeg * radians) / turnFactor(f.tasKt);
-export const standardRateBank = (kt: number) =>
-  Math.atan(aircraft.standardRate * turnFactor(kt)) / radians;
+export const bankForRate = (kt: number, rate: number) => Math.atan(rate * turnFactor(kt)) / radians;
+export const standardRateBank = (kt: number) => bankForRate(kt, aircraft.standardRate);
 
 export const horizontalDeflection = (xtkNm: number) => -clamp(xtkNm);
 export const verticalDeflection = (deviationFt: number) => clamp(deviationFt / 150);

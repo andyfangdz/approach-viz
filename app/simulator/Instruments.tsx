@@ -1,3 +1,4 @@
+import type { Session } from './session';
 import type { Update } from './flight';
 import { Glass } from './instruments/Glass';
 import { SixPack } from './instruments/SixPack';
@@ -7,7 +8,15 @@ export function elapsed(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 }
 
-export function Instruments({ flight: f, glass }: { flight: Update; glass: boolean }) {
+export function Instruments({
+  flight: f,
+  glass,
+  session
+}: {
+  flight: Update;
+  glass: boolean;
+  session: Session;
+}) {
   const c = f.controls,
     g = f.guidance;
   return (
@@ -23,7 +32,7 @@ export function Instruments({ flight: f, glass }: { flight: Update; glass: boole
           {Math.round(f.vsFpm)} FPM
         </span>
       </div>
-      {glass ? <Glass f={f} /> : <SixPack f={f} />}
+      {glass ? <Glass f={f} session={session} /> : <SixPack f={f} />}
       {g && (
         <div className="sim-row">
           <b>

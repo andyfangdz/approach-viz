@@ -317,7 +317,7 @@ export function Simulator({
                 </button>
               </div>
             )}
-            <Instruments flight={f} glass={glass} />
+            <Instruments session={session} flight={f} glass={glass} />
             {f.waitingToga ? (
               <button className="sim-apply" onClick={() => session.send({ type: 'toga' })}>
                 TOGA · Fly missed

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Glass } from './instruments/Glass';
+import { displayData } from './instruments/G5Display';
 import { Autopilot } from './Autopilot';
 import { parseCIFP } from '@/lib/cifp/parser';
 import {
@@ -418,16 +420,53 @@ test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', (
   }
 });
 
-function face(flight: ProcedureFlight) {
+function cockpitUpdate(flight: ProcedureFlight): Update {
   const raw: Instruments & { pose: number[] } = flight.snapshot();
-  const update = { ...raw, pose: new Float64Array(raw.pose), running: false, rate: 1 };
-  return renderToStaticMarkup(createElement(Autopilot, { flight: update, session: new Session() }));
+  return { ...raw, pose: new Float64Array(raw.pose), running: false, rate: 1 };
 }
+
+function face(flight: ProcedureFlight) {
+  return renderToStaticMarkup(
+    createElement(Autopilot, { flight: cockpitUpdate(flight), session: new Session() })
+  );
+}
+
+function glass(flight: ProcedureFlight) {
+  return renderToStaticMarkup(
+    createElement(Glass, { f: cockpitUpdate(flight), session: new Session() })
+  );
+}
+
+test('G5 follows the GFC director, IAS bug and true airspeed from the shipped worker model', () => {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    flight.install('Gfc500', 'RNAV');
+    const f = cockpitUpdate(flight);
+    assert.equal(displayData(f).gs, f.tasKt);
+    assert.match(glass(flight), /Coupled flight director/);
+    flight.control('IAS');
+    flight.control('Up');
+    const markup = glass(flight);
+    assert.match(markup, />IAS 109</);
+    assert.match(markup, />109</);
+    assert.match(markup, />ALTS</);
+    flight.control('AP');
+    flight.control({ TurnHeading: 20 });
+    assert.match(glass(flight), /Hand flight director/);
+    flight.control('FD');
+    assert.doesNotMatch(glass(flight), /flight director|>IAS 109</);
+  } finally {
+    flight.free();
+  }
+});
 
 test('KAP panel keys and rotary events cross the shipped WASM boundary', () => {
   const flight = new ProcedureFlight(procedure(), 3000, 110);
   try {
     flight.install('Kap140', 'RNAV');
+    const g5 = glass(flight);
+    assert.match(g5, />AP</);
+    assert.doesNotMatch(g5, /flight director/);
     const markup = face(flight);
     for (const label of ['AP', 'HDG', 'NAV', 'APR', 'REV', 'ALT', 'UP', 'DN', 'ARM', 'BARO'])
       assert.ok(markup.includes('>' + label + '<'));
