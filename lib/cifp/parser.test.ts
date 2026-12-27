@@ -257,3 +257,19 @@ test('prefers a current FAA KCRQ R24-X procedure over the historical fallback', 
     false
   );
 });
+
+test('preserves CIFP altitude descriptions separately from the five altitude digits', () => {
+  const approach = getApproach('KTEB', 'R06-Y');
+  assert.equal(findLeg(approach, 10).altitudeConstraint, 'at');
+  assert.equal(findLeg(approach, 11).altitudeConstraint, '+');
+  assert.equal(findLeg(approach, 11).altitude, 1700);
+});
+
+test('requires sourced airport variation and ignores non-airport subsection A records', () => {
+  const record = fixtureContent.split('\n').find((line) => line.startsWith('SUSAP KTEBK6A'));
+  assert.ok(record);
+  assert.equal(parsed.airports.get('KTEB')?.magVar, -12);
+  assert.throws(() => parseCIFP(record.replace('W0120', '     ')), /Missing magnetic variation/);
+  assert.throws(() => parseCIFP(record.replace('W0120', 'W0?20')), /Invalid magnetic variation/);
+  assert.equal(parseCIFP(record.replace('SUSAP', 'SUSAU')).airports.size, 0);
+});
