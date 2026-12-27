@@ -1,0 +1,99 @@
+import type { ApproachLeg, Waypoint } from '@/lib/cifp/parser';
+
+export interface Start {
+  refLat: number;
+  refLon: number;
+  magVar: number;
+  waypoints: Waypoint[];
+  transition?: ApproachLeg[];
+  finalLegs: ApproachLeg[];
+  altitudeFt: number;
+  speedKt: number;
+}
+
+export interface Controls {
+  lateral: 'HDG' | 'NAV' | 'LOC';
+  vertical: 'ALT' | 'VS';
+  headingDeg: number;
+  altitudeFt: number;
+  vsFpm: number;
+  speedKt: number;
+  windFromDeg: number;
+  windKt: number;
+  assignedFt: number;
+}
+
+export interface Instruments {
+  timeS: number;
+  headingDeg: number;
+  altitudeFt: number;
+  vsFpm: number;
+  speedKt: number;
+  controls: Controls;
+  guidance?: {
+    fix: string;
+    courseDeg: number;
+    distanceNm: number;
+    restriction?: string;
+    xtkNm: number;
+  };
+  passed: string[];
+  findings: { timeS: number; fix: string; message: string }[];
+}
+
+export interface Update extends Instruments {
+  pose: Float64Array;
+  running: boolean;
+  rate: number;
+  inputError?: string;
+}
+
+export type Command =
+  | { type: 'run' | 'pause' | 'read' | 'end' }
+  | { type: 'rate'; rate: number }
+  | { type: 'apply'; controls: Controls };
+
+export const RATES = [0.5, 1, 1.5, 2, 3, 5, 10];
+
+export class Playback {
+  running = false;
+  rate = 1;
+  private complete = false;
+
+  get completed() {
+    return this.complete;
+  }
+  private previous = 0;
+  private remainderMs = 0;
+
+  constructor(private readonly step: () => boolean) {}
+
+  advance(now: number) {
+    if (!this.running) return;
+    this.remainderMs += Math.min(now - this.previous, 250) * this.rate;
+    this.previous = now;
+    while (this.remainderMs >= 100) {
+      this.remainderMs -= 100;
+      if (this.step()) {
+        this.complete = true;
+        this.running = false;
+        break;
+      }
+    }
+  }
+
+  // Settle elapsed time at the old rate and with the old controls first.
+  command(command: Command, now: number) {
+    this.advance(now);
+    if (command.type === 'pause' || command.type === 'end') this.running = false;
+    if (this.complete) return;
+    if (command.type === 'rate') {
+      if (!RATES.includes(command.rate)) throw new Error('Unsupported playback speed');
+      this.rate = command.rate;
+    }
+    if (command.type === 'run') {
+      this.previous = now;
+      this.running = true;
+    }
+  }
+}
