@@ -90,6 +90,7 @@ impl Flight {
                         && (normalize_heading(l.course_true - course + 180.) - 180.).abs() < 3.
                 }) && legs.iter().map(|l| l.length).sum::<f64>() >= 3.
             });
+        self.gps.vectors = vector;
         let intercept = if vector {
             // Start left of course. A 20-degree right intercept now converges
             // outside the IF instead of turning away from a centered needle.
@@ -126,7 +127,11 @@ impl Flight {
             bounds = route::Bounds(assigned, assigned);
         }
         self.lesson.crossing = Some((first.waypoint_name.clone(), bounds));
-        let hint = if p.transition.is_some() && self.receiver.source != autopilot::Source::GPS {
+        let hint = if !self.gps.installed && p.transition.is_some() {
+            "Fly the feeder in HDG. Select the radio for final."
+        } else if self.receiver.service == Some("LNAV+V") {
+            "Advisory GP only. Observe published step-downs and LNAV MDA."
+        } else if p.transition.is_some() && self.receiver.source != autopilot::Source::GPS {
             "Fly the feeder with GPS NAV or HDG. Select the radio for final."
         } else if self.receiver.service.is_some() && self.route.glide_error.is_none() {
             "Arm APR. Fly published crossings until vertical capture."

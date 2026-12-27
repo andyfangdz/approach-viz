@@ -5,11 +5,13 @@ import type { ApproachPlate, SerializedApproach } from '@/lib/types';
 import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import { RATES, type Unit } from './flight';
 import { elapsed, Instruments } from './Instruments';
+import { GpsNav } from './gps-nav/GpsNav';
 import { Autopilot } from './Autopilot';
 import { Session } from './session';
 import { Plate } from './Plate';
 import './simulator.css';
 import './autopilot.css';
+import './gps-nav/gps-nav.css';
 
 const maxAltitude = (aircraft.climb.length - 1) * 1000;
 const Replay = lazy(() => import('./Replay'));
@@ -53,9 +55,11 @@ export function Simulator({
     error
   } = useSyncExternalStore(session.subscribe, session.read, session.read);
   const [glass, setGlass] = useState(false),
-    [gps, setGps] = useState(true),
+    [ownship, setOwnship] = useState(true),
     [replay, setReplay] = useState(false);
   const [unit, setUnit] = useState<Unit>('Kap140');
+  const [gpsInstalled, setGpsInstalled] = useState(true);
+  const requiresGps = ['GPS', 'RNAV', 'RNAV/RNP'].includes(approach.type);
   const [flyMissed, setFlyMissed] = useState(true);
   const [transition, setTransition] = useState('');
   const selected = approach.transitions.find(([name]) => name === transition)?.[1];
@@ -122,7 +126,8 @@ export function Simulator({
                 finalLegs: approach.finalLegs,
                 missedLegs: approach.missedLegs,
                 tchFt: approach.tchFt,
-                flyMissed,
+                gpsInstalled,
+                flyMissed: gpsInstalled && flyMissed,
                 altitudeFt: Number(data.get('altitude')),
                 speedKt: Number(data.get('speed'))
               });
@@ -150,6 +155,22 @@ export function Simulator({
                 </button>
               </div>
             </div>
+            <div className="sim-row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={gpsInstalled}
+                  onChange={(e) => setGpsInstalled(e.target.checked)}
+                />{' '}
+                GPS NAV
+              </label>
+              {!gpsInstalled &&
+                (requiresGps ? (
+                  <strong role="alert">Enable GPS NAV to fly this RNAV approach.</strong>
+                ) : (
+                  <span>Radio only · automatic missed practice unavailable</span>
+                ))}
+            </div>
             <h2>
               {approach.chartName ?? approach.procedureId} ·{' '}
               {transition ? 'Via ' + transition : 'Final'}
@@ -170,7 +191,7 @@ export function Simulator({
               {[
                 ...(selected ?? []),
                 ...approach.finalLegs,
-                ...approach.missedLegs.slice(0, flyMissed ? undefined : 1)
+                ...approach.missedLegs.slice(0, gpsInstalled && flyMissed ? undefined : 1)
               ]
                 .map((l) => [l.waypointName, l.pathTerminator].join(' '))
                 .join(' → ')}
@@ -195,7 +216,8 @@ export function Simulator({
             <label>
               <input
                 type="checkbox"
-                checked={flyMissed}
+                checked={gpsInstalled && flyMissed}
+                disabled={!gpsInstalled}
                 onChange={(e) => setFlyMissed(e.target.checked)}
               />{' '}
               Fly missed approach and one hold circuit
@@ -207,10 +229,14 @@ export function Simulator({
                 'No entry altitude in CIFP. Set the training altitude using the plate.'}
             </p>
             <p>
-              Start in HDG and ALT. Follow the clearance and manage published step-downs. For missed
-              practice, select TOGA at the MAP and read back the go-around.
+              Start in HDG and ALT. Follow the clearance and manage published step-downs.
+              {gpsInstalled &&
+                flyMissed &&
+                ' At the MAP, read back the go-around and release SUSP for TOGA.'}
             </p>
-            <button className="sim-apply">Start paused</button>
+            <button disabled={!gpsInstalled && requiresGps} className="sim-apply">
+              Start paused
+            </button>
           </form>
         )}
         {f && report && (
@@ -311,6 +337,7 @@ export function Simulator({
         )}
         {f && !report && (
           <>
+            {f.gps && <GpsNav flight={f} gps={f.gps} session={session} />}
             {tx && (
               <div className="radio sim-row">
                 <div>
@@ -340,13 +367,7 @@ export function Simulator({
               </div>
             )}
             <Instruments session={session} flight={f} glass={glass} />
-            {f.waitingToga ? (
-              <button className="sim-apply" onClick={() => session.send({ type: 'toga' })}>
-                TOGA · Fly missed
-              </button>
-            ) : (
-              <Autopilot session={session} flight={f} />
-            )}
+            <Autopilot session={session} flight={f} />
             {f.gsError && (
               <small>
                 {f.service === 'GS' ? 'GS' : 'GP'} unavailable · {f.gsError.replace(/^GS /, '')}
@@ -386,13 +407,23 @@ export function Simulator({
               <b style={{ color: '#67aaff' }}>━ Flown</b>
             </span>
           ) : (
-            <label>
-              <input type="checkbox" checked={gps} onChange={(e) => setGps(e.target.checked)} /> GPS
-              ownship
-            </label>
+            gpsInstalled && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={ownship}
+                  onChange={(e) => setOwnship(e.target.checked)}
+                />{' '}
+                GPS ownship
+              </label>
+            )
           )}
         </div>
-        <Plate plate={plate} airport={airport} flight={gps || report ? f : undefined} />
+        <Plate
+          plate={plate}
+          airport={airport}
+          flight={(gpsInstalled && ownship) || report ? f : undefined}
+        />
       </section>
     </div>
   );

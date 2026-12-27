@@ -440,19 +440,16 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
   const send: Send = (action) => session.send({ type: 'control', action });
   const kap = p.unit === 'Kap140';
   return (
-    <section className="autopilot">
+    <section className="autopilot" inert={flight.waitingToga}>
       <div className="ap-title">
         <strong>{kap ? 'KAP 140' : 'GFC 500'}</strong>
         <span>
-          {p.radio !== 'GPS' && !flight.missed ? (
-            <button aria-label="Switch CDI source" onClick={() => send('ToggleSource')}>
-              CDI · {p.source}
-              {p.source !== 'GPS' && ' ' + flight.station} ⇄
-            </button>
-          ) : (
-            p.source
-          )}{' '}
-          · {flight.missed ? `Assigned ${c.assignedFt} ft` : (p.glide ?? 'Lateral only')}
+          {p.source} {p.source !== 'GPS' && flight.station} ·{' '}
+          {flight.waitingToga
+            ? 'SUSP'
+            : flight.missed
+              ? `Assigned ${c.assignedFt} ft`
+              : (p.glide ?? 'Lateral only')}
         </span>
         <span>{kap ? 'UP/DN · VS or ALT trim' : 'IAS · Flight level change'}</span>
       </div>
@@ -463,20 +460,22 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
           value={c.headingDeg}
           change={(Heading) => send({ Heading })}
         />
-        {p.source !== 'GPS' && (
+        {(p.source !== 'GPS' || flight.gps?.obs) && (
           <>
             <Setting
-              label="CRS °M"
+              label={flight.gps?.obs ? 'OBS °M' : 'CRS °M'}
               value={flight.needle!.courseDeg}
               change={(Course) => send({ Course })}
             />
-            <button
-              className="crs-auto"
-              aria-pressed={p.course === undefined}
-              onClick={() => send('AutoCourse')}
-            >
-              Auto
-            </button>
+            {!flight.gps?.obs && (
+              <button
+                className="crs-auto"
+                aria-pressed={p.course === undefined}
+                onClick={() => send('AutoCourse')}
+              >
+                Auto
+              </button>
+            )}
           </>
         )}
         <Setting

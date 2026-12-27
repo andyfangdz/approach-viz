@@ -42,6 +42,7 @@ impl std::ops::DerefMut for InputLeg {
     serde(rename_all = "camelCase")
 )]
 pub struct Procedure {
+    pub gps_installed: Option<bool>,
     pub procedure_id: Option<String>,
     pub approach_type: Option<String>,
     pub station: Option<super::navigation::Station>,
@@ -224,7 +225,6 @@ pub(super) struct Route {
     pub map: Option<usize>,
     pub faf: Option<usize>,
     pub glide_error: Option<String>,
-    pub initial: Option<f64>,
 }
 fn valid_coordinates(lat: f64, lon: f64) -> bool {
     (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
@@ -247,7 +247,7 @@ impl Procedure {
         Ok(m)
     }
 
-    pub(super) fn route(&self) -> Result<Route, String> {
+    pub(super) fn route(&self, entry_altitude: f64) -> Result<Route, String> {
         if !valid_coordinates(self.ref_lat, self.ref_lon) || self.ref_lat.abs() == 90. {
             return Err("Invalid airport coordinates".into());
         }
@@ -502,13 +502,13 @@ impl Procedure {
             map,
             faf: faf.map(|(at, _)| at),
             glide_error: None,
-            initial,
         };
         route.glide_error = route
             .profile(
                 faf,
                 self.missed_legs.as_ref().and_then(|m| m.first()),
                 self.tch_ft,
+                initial.unwrap_or(entry_altitude),
             )
             .err();
         Ok(route)
@@ -521,6 +521,7 @@ impl Route {
         faf: Option<(usize, &InputLeg)>,
         map: Option<&InputLeg>,
         tch: Option<f64>,
+        mut prior: f64,
     ) -> Result<(), String> {
         let (at, faf) = faf.ok_or("GS requires a FAF")?;
         let faf_alt = faf.altitude.ok_or("GS requires FAF altitude")?;
@@ -554,7 +555,7 @@ impl Route {
             alt = prior;
         }
         // Before the FAF, connect published step-down fixes. These are training targets.
-        let mut prior = self.initial.unwrap_or(faf_alt);
+        // If the IF has no altitude, start at the selected training altitude.
         for (i, leg) in inbound[..at].iter_mut().enumerate() {
             let next = if i + 1 == at {
                 faf_alt

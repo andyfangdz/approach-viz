@@ -62,7 +62,7 @@ impl Source {
     }
 }
 impl Receiver {
-    pub fn new(p: &Procedure) -> Result<Self, String> {
+    pub fn new(p: &Procedure, gps: &super::gps_nav::Navigator) -> Result<Self, String> {
         let kind = p.approach_type.as_deref().unwrap_or("");
         let source = Source::for_type(kind);
         let station = if let Some(st) = p.station.clone() {
@@ -80,13 +80,10 @@ impl Receiver {
         } else {
             None
         };
-        let has = |name: &str| p.minima.iter().any(|m| m == name);
-        let service = match kind {
-            "ILS" => Some("GS"),
-            "RNAV" | "GPS" if has("LPV") => Some("LPV"),
-            "RNAV" | "GPS" if has("LNAV/VNAV") => Some("LNAV/VNAV"),
-            "RNAV/RNP" if p.minima.iter().any(|m| m.starts_with("RNP ")) => Some("RNP"),
-            _ => None,
+        let service = if kind == "ILS" {
+            Some("GS")
+        } else {
+            gps.service()
         };
         Ok(Self {
             source,
@@ -98,16 +95,10 @@ impl Receiver {
 
 impl Flight {
     pub(super) fn needle(&self, g: &Guidance<'_>) -> Needle {
-        self.receiver_needle(g, false)
-    }
-    pub(super) fn gps_needle(&self, g: &Guidance<'_>) -> Needle {
-        self.receiver_needle(g, true)
-    }
-    fn receiver_needle(&self, g: &Guidance<'_>, gps: bool) -> Needle {
         let panel = self.panel;
         let source = panel.map_or_else(
             || {
-                if self.controls.lateral == super::Lateral::LOC {
+                if !self.gps.installed || self.controls.lateral == super::Lateral::LOC {
                     self.receiver.source
                 } else {
                     Source::GPS
@@ -115,73 +106,26 @@ impl Flight {
             },
             |p| p.source,
         );
+        if source == Source::GPS {
+            return self.gps_needle(g);
+        }
         let mut needle = Needle {
             course_deg: g.course_deg,
             steering_course: g.course_deg,
             scale: 1.,
-            phase: "TERM",
-            deviation: Some(g.xtk_nm),
-            displacement_nm: g.xtk_nm,
+            phase: "",
+            deviation: None,
+            displacement_nm: 0.,
             range_nm: None,
             flag: None,
-            from: match g.kind {
-                "CA" | "VA" | "VI" | "CI" => None,
-                "FA" => Some(true),
-                _ => Some(false),
-            },
+            from: None,
         };
-        if gps || source == Source::GPS {
-            let i = self.passed.len();
-            if !self.missed && !self.waiting_toga {
-                if self.pos.x.hypot(self.pos.z) > 30. {
-                    needle.scale = 5.;
-                    needle.phase = "ENR";
-                } else if let Some(at) = self.route.faf {
-                    let to_faf = if i >= at {
-                        0.
-                    } else {
-                        g.distance_nm
-                            + self.route.legs[i + 1..at]
-                                .iter()
-                                .map(|l| l.length)
-                                .sum::<f64>()
-                    };
-                    if to_faf < 2. && self.receiver.source == Source::GPS {
-                        needle.phase = if self.route.glide_error.is_none() {
-                            self.receiver.service
-                        } else {
-                            None
-                        }
-                        .unwrap_or("APR");
-                        needle.scale = 0.3 + 0.35 * to_faf;
-                        // LPV narrows toward the threshold. Approximate the
-                        // angular final using the validated FAF and runway.
-                        if i >= at
-                            && needle.phase == "LPV"
-                            && let Some(map) = self.route.map
-                        {
-                            let length = self.route.legs[at..=map]
-                                .iter()
-                                .map(|l| l.length)
-                                .sum::<f64>();
-                            let left = g.distance_nm
-                                + self.route.legs[i + 1..=map]
-                                    .iter()
-                                    .map(|l| l.length)
-                                    .sum::<f64>();
-                            let threshold = 350. / 6076.12;
-                            needle.scale =
-                                threshold + (0.3 - threshold) * (left / length).clamp(0., 1.);
-                        }
-                    }
-                }
-            }
-            return needle;
-        }
-        needle.phase = "";
-        needle.from = None;
-        needle.deviation = None;
-        let Some((st, antenna)) = &self.receiver.station else {
+        let Some((st, antenna)) = self
+            .receiver
+            .station
+            .as_ref()
+            .filter(|_| source != Source::NAV)
+        else {
             needle.flag = Some("Station unavailable");
             return needle;
         };

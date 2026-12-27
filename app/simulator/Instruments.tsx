@@ -44,6 +44,7 @@ export function Instruments({
       {g && (
         <div className="sim-row">
           <b>
+            {f.gps && f.gps.fix !== g.fix && 'Next · '}
             {g.kind} {g.fix} · {g.distanceNm.toFixed(1)} NM {g.restriction}
           </b>
           <span>

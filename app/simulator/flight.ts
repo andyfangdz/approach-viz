@@ -62,6 +62,8 @@ export type PanelKey =
   | 'SyncHeading'
   | 'SyncAltitude'
   | 'AutoCourse'
+  | 'OBS'
+  | 'Unsuspend'
   | 'ToggleSource';
 export type Action =
   | PanelKey
@@ -101,6 +103,7 @@ export interface Panel {
   trimFt: number;
 }
 export interface Start {
+  gpsInstalled?: boolean;
   station?: NavStation;
   procedureId?: string;
   approachType?: string;
@@ -132,7 +135,24 @@ export interface Controls {
   assignedFt: number;
 }
 
+export interface GpsReadout {
+  fromFix: string;
+  fix: string;
+  bearingDeg?: number;
+  distanceNm?: number;
+  eteS?: number;
+  needle: NonNullable<Instruments['needle']>;
+  mode: 'ENR' | 'TERM' | 'APR' | 'MAPR';
+  approach?: string;
+  suspended: boolean;
+  obs: boolean;
+  canObs: boolean;
+  advisory: boolean;
+  gpDeviationFt?: number;
+}
+
 export interface Instruments {
+  gps?: GpsReadout;
   station?: string;
   service?: string;
   altimeter: number;

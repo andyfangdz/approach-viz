@@ -61,7 +61,7 @@ function Course({ f, data }: DisplayProps) {
 
 export function G5Hsi({ f, data }: DisplayProps) {
   const c = f.controls,
-    g = f.guidance;
+    g = data.source === 'GPS' ? f.gps : f.guidance;
   const { direction, validHeading, trackOnly, color, course } = data;
   return (
     <>
@@ -129,7 +129,7 @@ export function G5Hsi({ f, data }: DisplayProps) {
           </text>
         </>
       )}
-      {g && Number.isFinite(g.distanceNm) && (
+      {g && g.distanceNm !== undefined && (
         <>
           <rect x="221" width="99" height="21" fill="black" stroke="#aaa" />
           <text x="238" y="15" fontSize="10">

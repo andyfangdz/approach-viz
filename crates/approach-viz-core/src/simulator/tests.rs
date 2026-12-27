@@ -35,6 +35,7 @@ fn leg(sequence: i32, name: &str, kind: &str) -> route::InputLeg {
 
 fn procedure() -> Procedure {
     Procedure {
+        gps_installed: None,
         lesson: false,
         procedure_id: Some("R01".into()),
         approach_type: Some("RNAV".into()),
@@ -73,7 +74,7 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
     p.final_legs[1].course = Some(15.);
     p.final_legs[1].altitude = Some(2000.);
     p.final_legs[1].altitude_constraint = Some("+".into());
-    let route = p.route().unwrap();
+    let route = p.route(3000.).unwrap();
     assert_eq!(route.legs.len(), 2);
     assert_eq!(route.legs[0].course_true, 0.);
     assert_eq!(route.legs[1].course_true, 3.);
@@ -82,7 +83,7 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
         "≥2000 ft"
     );
     p.final_legs[0] = leg(10, "A", "IF");
-    assert!(p.route().err().unwrap().contains("Discontinuous"));
+    assert!(p.route(3000.).err().unwrap().contains("Discontinuous"));
 }
 
 #[test]
@@ -90,29 +91,29 @@ fn rejects_broken_data_without_skipping_a_leg() {
     for kind in ["HM", "RF", "AF", "PI", "CA", "DF", "IF", ""] {
         let mut p = procedure();
         p.final_legs[1].path_terminator = kind.into();
-        assert!(p.route().is_err(), "{kind}");
+        assert!(p.route(3000.).is_err(), "{kind}");
     }
     let mut p = procedure();
     p.final_legs[1].is_missed_approach = true;
-    assert!(p.route().is_err());
+    assert!(p.route(3000.).is_err());
     p.final_legs[1] = leg(20, "B", "CF");
-    assert!(p.route().err().unwrap().contains("Missing CF"));
+    assert!(p.route(3000.).err().unwrap().contains("Missing CF"));
     p.final_legs[1].course = Some(360.1);
-    assert!(p.route().is_err());
+    assert!(p.route(3000.).is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.final_legs[1].altitude = Some(3000.);
     p.final_legs[1].altitude_constraint = Some("between".into());
-    assert!(p.route().is_err());
+    assert!(p.route(3000.).is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.mag_var = f64::NAN;
-    assert!(p.route().is_err());
+    assert!(p.route(3000.).is_err());
     p.mag_var = 0.;
     p.waypoints[1].lat = 39.801;
-    assert!(p.route().is_err());
+    assert!(p.route(3000.).is_err());
     p.waypoints[1].lat = f64::NAN;
-    assert!(p.route().err().unwrap().contains("coordinates"));
+    assert!(p.route(3000.).err().unwrap().contains("coordinates"));
     p.waypoints.remove(1);
-    assert!(p.route().err().unwrap().contains("Missing waypoint"));
+    assert!(p.route(3000.).err().unwrap().contains("Missing waypoint"));
 }
 
 #[test]
@@ -315,9 +316,9 @@ fn unsupported_missed_leg_and_ambiguous_map_fail_before_launch() {
     vector.is_missed_approach = true;
     p.missed_legs = Some(vec![map, vector]);
     p.fly_missed = true;
-    assert!(p.route().err().unwrap().contains("Unsupported VD"));
+    assert!(p.route(3000.).err().unwrap().contains("Unsupported VD"));
     p.missed_legs.as_mut().unwrap()[1].is_map = true;
-    assert!(p.route().err().unwrap().contains("ambiguous MAP"));
+    assert!(p.route(3000.).err().unwrap().contains("ambiguous MAP"));
 }
 
 #[test]
@@ -665,7 +666,7 @@ fn vor_obs_to_from_back_course_and_gps_scales() {
     let mut f = Flight::new(&p, 2600., 70.).unwrap();
     f.install(Unit::Gfc500, "RNAV").unwrap();
     let faf = f.route.legs[0].end;
-    for (distance, scale) in [(32., 5.), (3., 1.), (1., 0.65), (0., 0.3)] {
+    for (distance, scale) in [(32., 2.), (3., 1.), (1., 0.65), (0., 0.3)] {
         f.pos = faf.offset(180., distance);
         f.pos.x = 0.15;
         let n = f.snapshot().needle.unwrap();
@@ -763,3 +764,6 @@ fn direct_entry_respects_exact_altitudes_ceilings_and_windows() {
         }
     }
 }
+
+#[path = "gps_nav/tests.rs"]
+mod navigator;
