@@ -103,7 +103,11 @@
   min-height: 68px;
 }
 .instruments {
-  background: #06090e;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 290px;
+  background: linear-gradient(#181e25, #363b41 18%, #272c31 80%, #11161d);
   padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid #293749;
@@ -111,10 +115,14 @@
     14px ui-monospace,
     monospace;
 }
-.instruments svg {
+.instruments > svg {
   display: block;
   width: 100%;
-  height: clamp(235px, calc(100dvh - 560px), 440px);
+  height: 0;
+  flex: 1;
+  min-height: 230px;
+  font-family: Arial, Helvetica, sans-serif;
+  color: white;
   margin: 6px auto;
 }
 .sim-modes label {
@@ -198,6 +206,117 @@
   inset: 0;
   pointer-events: none;
 }
+
+@media (min-width: 901px) {
+  .deck:has(.instruments) {
+    gap: 8px;
+    padding: 10px;
+  }
+  .deck:has(.instruments) .radio {
+    min-height: 52px;
+    padding: 6px 10px;
+  }
+  .deck:has(.instruments) .sim-fields {
+    margin: 6px 0;
+  }
+  .deck:has(.instruments) :is(button, input, select) {
+    padding: 5px 9px;
+  }
+  .deck:has(.glass) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(255px, 1fr);
+    grid-template-rows: min-content repeat(5, auto);
+    grid-auto-rows: min-content;
+    align-items: center;
+    column-gap: 14px;
+    background: linear-gradient(105deg, #272d35, #121b28 55%);
+  }
+  .deck:has(.glass) > :first-child {
+    grid-column: 1/-1;
+  }
+  .glass {
+    display: contents;
+  }
+  .glass > svg {
+    grid-column: 1;
+    grid-row: 2 / span 5;
+    contain: size;
+    height: 100%;
+    min-height: 0;
+    width: 100%;
+    margin: 0;
+  }
+  .deck:has(.glass) > :not(:first-child),
+  .glass .sim-row {
+    grid-column: 2;
+  }
+  .glass .sim-row {
+    font:
+      13px ui-monospace,
+      monospace;
+    gap: 5px;
+    padding: 10px;
+    background: #080e16;
+    border-radius: 6px;
+  }
+  .deck:has(.glass) .radio {
+    flex-direction: column;
+    align-items: start;
+    gap: 8px;
+    padding: 10px;
+  }
+  .deck:has(.glass) .sim-fields {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    margin: 10px 0;
+  }
+  .deck:has(.glass) .sim-modes {
+    flex: 1 0 100%;
+  }
+  .deck:has(.glass) .sim-modes label {
+    flex: 1;
+    text-align: center;
+  }
+  .deck:has(.glass) .sim-apply {
+    width: 100%;
+    margin: 0 0 6px;
+  }
+}
+@media (min-width: 1180px) and (max-height: 840px) {
+  .deck:has(.instruments:not(.glass)) form {
+    display: grid;
+    grid-template-columns: 4fr 2.3fr;
+    column-gap: 8px;
+    align-items: center;
+  }
+  .deck:has(.instruments:not(.glass)) form > :is(.sim-row, [role='alert']) {
+    grid-column: 1 / -1;
+  }
+  .deck:has(.instruments:not(.glass)) form small {
+    letter-spacing: 0;
+  }
+}
+@media (min-width: 901px) and (max-height: 800px) {
+  .station:has(.instruments) {
+    min-height: 650px;
+    padding-block: 8px;
+  }
+  .deck:has(.instruments) {
+    gap: 5px;
+    font-size: 13px;
+  }
+  .deck:has(.glass) .sim-fields {
+    margin: 5px 0;
+  }
+  .deck:has(.glass) .sim-modes label,
+  .deck:has(.glass) .sim-row {
+    padding: 5px;
+  }
+  .instruments {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+}
 @media (max-width: 900px) {
   .station {
     grid-template-columns: 1fr;
@@ -213,9 +332,17 @@
   .instruments {
     font-size: 12px;
     padding: 5px;
+    flex: none;
+    min-height: 0;
   }
-  .instruments svg {
+  .instruments > svg {
     height: auto;
+    flex: none;
+    min-height: 0;
+    max-width: 620px;
+  }
+  .glass > svg {
+    max-width: 390px;
   }
   .sim-modes label {
     padding: 6px;
