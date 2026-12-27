@@ -42,6 +42,9 @@ impl std::ops::DerefMut for InputLeg {
     serde(rename_all = "camelCase")
 )]
 pub struct Procedure {
+    pub radio_data: Option<super::radios::RadioData>,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub narrow: bool,
     pub procedure_id: Option<String>,
     pub approach_type: Option<String>,
     pub station: Option<super::navigation::Station>,

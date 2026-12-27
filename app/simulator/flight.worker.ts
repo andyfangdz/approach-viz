@@ -17,6 +17,7 @@ class FlightWorker {
     try {
       this.flight = new ProcedureFlight(input, input.altitudeFt, input.speedKt);
       if (input.controller) this.flight.install(input.controller.unit, input.controller.approach);
+      if (input.dg) this.flight.control({ Dg: true });
     } catch (error) {
       throw new Error(String(error));
     }

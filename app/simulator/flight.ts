@@ -1,9 +1,37 @@
 import type { ApproachLeg, NavStation, Waypoint } from '@/lib/cifp/parser';
 
-export interface Transmission {
+export interface Words {
+  text: string;
+  spoken: string;
+}
+export interface Memory {
+  active?: number;
+  standby?: number;
+  volume: number;
+}
+export interface NavCom {
+  com: Memory;
+  nav: Memory;
+  ident: boolean;
+  fine: boolean;
+}
+export type Band = 'Com' | 'Nav';
+export type RadioInput =
+  | 'Mic'
+  | 'Ident'
+  | 'Fine'
+  | { Obs: number }
+  | { Swap: Band }
+  | { Tune: [Band, number] }
+  | { Inner: [Band, number] }
+  | { Outer: [Band, number] }
+  | { Volume: [Band, number] };
+export interface Transmission extends Words {
+  khz: number;
+  heard: boolean;
+  checkIn?: Words;
   timeS: number;
-  message: string;
-  readback: string;
+  readback: Words;
   hint: string;
   acknowledgedS?: number;
   late: boolean;
@@ -65,6 +93,10 @@ export type PanelKey =
   | 'ToggleSource';
 export type Action =
   | PanelKey
+  | 'Repeat'
+  | 'CheckIn'
+  | { Dg: boolean }
+  | { Radio: [number, RadioInput] }
   | { Heading: number }
   | { Course: number }
   | { Altitude: number }
@@ -93,6 +125,8 @@ export interface Panel {
   vsTicks: number;
   disconnectTicks: number;
   captureTicks: number;
+  dg: boolean;
+  resetTicks: number;
   reached: boolean;
   alert: boolean;
   pitch: number;
@@ -101,6 +135,9 @@ export interface Panel {
   trimFt: number;
 }
 export interface Start {
+  radioData?: import('@/lib/cifp/radios').RadioData;
+  narrow?: boolean;
+  dg?: boolean;
   station?: NavStation;
   procedureId?: string;
   approachType?: string;
@@ -133,6 +170,10 @@ export interface Controls {
 }
 
 export interface Instruments {
+  radios: { units: [NavCom, NavCom]; mic: number; obs2: number; narrow: boolean };
+  idents: ({ name: string; morse: string; radial?: number } | undefined)[];
+  nav2?: Instruments['needle'];
+  briefing?: string;
   station?: string;
   service?: string;
   altimeter: number;

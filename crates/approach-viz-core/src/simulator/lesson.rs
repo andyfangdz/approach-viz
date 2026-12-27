@@ -8,8 +8,12 @@ use super::*;
 )]
 pub struct Transmission {
     time_s: f64,
-    pub message: String,
-    pub readback: String,
+    pub text: String,
+    pub spoken: String,
+    pub khz: u32,
+    pub readback: phraseology::Words,
+    pub check_in: Option<phraseology::Words>,
+    pub heard: bool,
     pub hint: String,
     acknowledged_s: Option<f64>,
     late: bool,
@@ -20,6 +24,11 @@ pub struct Transmission {
 #[derive(Default)]
 pub(super) struct Lesson {
     pub log: Vec<Transmission>,
+    pub approach: Option<phraseology::Words>,
+    pub briefing: Option<String>,
+    pub transferred: bool,
+    pub checked_in: bool,
+    penalties: u32,
     vector: Option<f64>,
     pub established: bool,
     pub started: bool,
@@ -60,9 +69,26 @@ pub struct Report<'a> {
 
 impl Flight {
     pub(super) fn transmit(&mut self, call: phraseology::Call, hint: String) {
+        let channel = if self.lesson.transferred {
+            &self.radios.tower
+        } else {
+            &self.radios.approach
+        };
+        let Some(channel) = channel else {
+            self.lesson.briefing = Some(format!(
+                "No NASR approach COM. Instructor exercise · {} {hint}",
+                call.message.text
+            ));
+            return;
+        };
+        let khz = channel.khz;
         self.lesson.log.push(Transmission {
+            khz,
+            heard: self.radios.hears(khz),
+            check_in: None,
             time_s: self.ticks as f64 * DT,
-            message: call.message,
+            text: call.message.text,
+            spoken: call.message.spoken,
             readback: call.readback,
             hint,
             acknowledged_s: None,
@@ -74,6 +100,7 @@ impl Flight {
 
     pub(super) fn begin_lesson(&mut self, p: &Procedure) -> Result<(), String> {
         let c = self.controls;
+        self.lesson.approach = Some(phraseology::approach(p)?);
         self.lesson.speed = c.speed_kt;
         let leg = &self.route.legs[0];
         let first = &p.transition.as_ref().unwrap_or(&p.final_legs)[0];
@@ -170,9 +197,109 @@ impl Flight {
         }
     }
 
+    pub(super) fn received(&self) -> Option<&Transmission> {
+        // Keep the received hand-off on the kneeboard during the frequency
+        // change. A missed transmission requires an explicit repeat.
+        self.lesson
+            .log
+            .last()
+            .filter(|tx| tx.heard && (self.radios.hears(tx.khz) || tx.check_in.is_some()))
+    }
+    fn radio_miss(&mut self, reason: &str) {
+        self.lesson.penalties += 1;
+        self.record(reason.into());
+    }
     pub fn acknowledge(&mut self, index: usize) {
-        if let Some(tx) = self.lesson.log.get_mut(index) {
-            tx.acknowledged_s.get_or_insert(self.ticks as f64 * DT);
+        if self.active().is_none() || Some(index) != self.lesson.log.len().checked_sub(1) {
+            return;
+        }
+        let Some(tx) = self.lesson.log.get_mut(index) else {
+            return;
+        };
+        if tx.acknowledged_s.is_some() {
+            return;
+        }
+        if !tx.heard || !self.radios.hears(tx.khz) {
+            self.radio_miss("Readback on wrong frequency or muted COM");
+            return;
+        }
+        tx.acknowledged_s = Some(self.ticks as f64 * DT);
+    }
+    pub(super) fn repeat(&mut self) -> Result<(), String> {
+        let Some(tx) = self.lesson.log.last_mut() else {
+            return Err("No ATC service".into());
+        };
+        if !self.radios.hears(tx.khz) {
+            self.radio_miss("Say again on wrong frequency or muted COM");
+            return Err("No reply on selected COM".into());
+        }
+        tx.heard = true;
+        Ok(())
+    }
+    pub(super) fn check_in(&mut self) -> Result<(), String> {
+        if !self.lesson.transferred
+            || self.lesson.checked_in
+            || self.waiting_toga
+            || self.missed
+            || self.active().is_none()
+        {
+            return Err("No pending hand-off".into());
+        }
+        let tower = self.radios.tower.as_ref().unwrap();
+        if !self.radios.hears(tower.khz) {
+            self.radio_miss("Tower check-in on wrong frequency or muted COM");
+            return Err("No tower reply on selected COM".into());
+        }
+        let name = phraseology::tower_name(&tower.name);
+        self.lesson.checked_in = true;
+        self.lesson.log.last_mut().unwrap().complied = true;
+        if let Some(call) = phraseology::landing(&name, self.lesson.approach.as_ref().unwrap()) {
+            self.transmit(
+                call,
+                "Continue the approach. Monitor tower to the MAP.".into(),
+            );
+        } else {
+            let tx = self.lesson.log.last_mut().unwrap();
+            tx.check_in = None;
+            tx.hint = "No landing runway specified. Monitor tower to the MAP.".into();
+        }
+        Ok(())
+    }
+    // Exercise transfer on final, one mile before the FAF. When no FAF is
+    // coded, use the last five miles to the MAP.
+    fn handoff(&mut self) {
+        if self.lesson.transferred || self.missed || self.waiting_toga || self.ticks < 200 {
+            return;
+        }
+        let Some(tower) = self.radios.tower.as_ref() else {
+            return;
+        };
+        let i = self.passed.len();
+        if i < self.route.final_start {
+            return;
+        }
+        let leg = &self.route.legs[i];
+        let distance = leg
+            .guidance(self.pos, self.mag_var, self.cursor)
+            .distance_nm;
+        let near = if let Some(faf) = self.route.faf {
+            i >= faf || i + 1 == faf && distance <= 1.
+        } else {
+            Some(i) == self.route.map && distance <= 5.
+        };
+        if !near {
+            return;
+        }
+        let name = phraseology::tower_name(&tower.name);
+        let call = phraseology::transfer(&name, tower.khz);
+        let check = phraseology::check_in(&name, self.lesson.approach.as_ref().unwrap());
+        self.transmit(call, "Read back, select tower on COM and check in.".into());
+        self.lesson.log.last_mut().unwrap().check_in = Some(check);
+        self.lesson.transferred = true;
+    }
+    pub(super) fn finish_handoff(&mut self) {
+        if self.lesson.transferred && !self.lesson.checked_in {
+            self.radio_miss("Missed tower hand-off before MAP");
         }
     }
 
@@ -184,44 +311,49 @@ impl Flight {
         monitor_vertical: bool,
     ) {
         let c = self.controls;
-        let count = self.lesson.log.len();
-        let tx = self.lesson.log.last_mut().unwrap();
-        let age = self.ticks - (tx.time_s * 10.).round() as u64;
-        let late = age > 150 && tx.acknowledged_s.is_none() && !tx.late;
-        tx.late |= late;
-        let heading = |h: f64| (normalize_heading(c.heading_deg - h + 180.) - 180.).abs() <= 1.;
-        let tracking = self
-            .panel
-            .map_or(c.lateral != Lateral::HDG, |p| p.compliant(c));
-        let aligned = if self.missed || self.waiting_toga {
-            self.missed && tracking && (c.altitude_ft - c.assigned_ft).abs() <= 1.
-        } else if let Some(h) = self.lesson.vector.filter(|_| !self.lesson.established) {
-            c.lateral == Lateral::HDG && heading(h) && self.panel.is_none_or(|p| p.ap)
-        } else {
-            !lateral_bad
-        };
-        let speed = if self.missed {
-            AIRCRAFT.climb(self.altitude).0
-        } else {
-            self.lesson.speed
-        };
-        let correct = aligned
-            && (self.speed - speed).abs() <= 5.
-            && if c.vertical == Vertical::IAS {
-                self.panel.is_some_and(|p| p.ias_on_target(speed))
+        if self.radios.approach.is_some() {
+            self.handoff();
+            let count = self.lesson.log.len();
+            let tx = self.lesson.log.last_mut().unwrap();
+            let age = self.ticks - (tx.time_s * 10.).round() as u64;
+            let late = age > 150 && tx.acknowledged_s.is_none() && !tx.late;
+            tx.late |= late;
+            let heading = |h: f64| (normalize_heading(c.heading_deg - h + 180.) - 180.).abs() <= 1.;
+            let tracking = self
+                .panel
+                .map_or(c.lateral != Lateral::HDG, |p| p.compliant(c));
+            let aligned = if self.missed || self.waiting_toga {
+                self.missed && tracking && (c.altitude_ft - c.assigned_ft).abs() <= 1.
+            } else if let Some(h) = self.lesson.vector.filter(|_| !self.lesson.established) {
+                self.panel.is_none_or(|p| p.ap)
+                    && ((c.lateral == Lateral::HDG && heading(h))
+                        || (normalize_heading(self.heading - h + 180.) - 180.).abs() <= 1.)
             } else {
-                (c.speed_kt - speed).abs() <= 1.
+                !lateral_bad
             };
-        tx.complied |= age >= 100 && correct;
-        let bust = age >= 200 && !correct && !tx.violation;
-        tx.violation |= bust;
-        if late {
-            self.record(format!(
-                "Call {count}: readback overdue (15 s exercise limit)"
-            ))
-        }
-        if bust {
-            self.record(format!("Exercise {count}: check course, speed and bugs"))
+            let speed = if self.missed {
+                AIRCRAFT.climb(self.altitude).0
+            } else {
+                self.lesson.speed
+            };
+            let correct = aligned
+                && (self.speed - speed).abs() <= 5.
+                && if c.vertical == Vertical::IAS {
+                    self.panel.is_some_and(|p| p.ias_on_target(speed))
+                } else {
+                    (c.speed_kt - speed).abs() <= 1.
+                };
+            tx.complied |= tx.check_in.is_none() && age >= 100 && correct;
+            let bust = age >= 200 && !correct && !tx.violation;
+            tx.violation |= bust;
+            if late {
+                self.record(format!(
+                    "Call {count}: readback overdue (15 s exercise limit)"
+                ))
+            }
+            if bust {
+                self.record(format!("Exercise {count}: check course, speed and bugs"))
+            }
         }
         if (self.lesson.established || self.lesson.started) && !self.waiting_toga {
             if let Some(v) = needle.fraction() {
@@ -272,9 +404,16 @@ impl Flight {
             count,
             15,
         );
+        let readback = readback.saturating_sub(l.penalties * 3);
         let complete = self.active().is_none();
         let score =
             lateral + vertical + altitude + readback + compliance + if complete { 20 } else { 0 };
+        // Without a published approach frequency there is no ATC assessment.
+        let score = if l.log.is_empty() {
+            score * 100 / 70
+        } else {
+            score
+        };
         let mut track = l.track.clone();
         if track.last() != Some(&self.sample()) {
             track.push(self.sample());

@@ -574,24 +574,23 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
           !/^[-\d]\d{4}$/.test(line.slice(97, 102)))
       )
         throw new Error('Invalid GS data at ' + airportId);
-      localizers.set(airportId + ':' + ident, {
+      const site: NavStation = {
         ident,
         lat: parseDMS(line.slice(32, 41)),
         lon: parseDMS(line.slice(41, 51)),
         magVar: parseMagneticVariation(line.slice(90, 95), ident),
         khz: navFrequency(line),
         fieldElevationFt: data.airports.get(airportId)?.elevation,
-        ...(gs
-          ? {
-              gsAngle: Number(gs) / 100,
-              gsLat: parseDMS(line.slice(55, 64)),
-              gsLon: parseDMS(line.slice(64, 74)),
-              gsElevationFt: Number(line.slice(97, 102))
-            }
-          : {}),
         course: Number(course) / 10,
         widthDeg: Number(width) / 100
-      });
+      };
+      if (gs) {
+        site.gsAngle = Number(gs) / 100;
+        site.gsLat = parseDMS(line.slice(55, 64));
+        site.gsLon = parseDMS(line.slice(64, 74));
+        site.gsElevationFt = Number(line.slice(97, 102));
+      }
+      localizers.set(airportId + ':' + ident, site);
       continue;
     }
 

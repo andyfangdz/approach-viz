@@ -1,9 +1,9 @@
 //! FAA JO 7110.65CC 2-4-17, 4-8-1, 4-8-9 and 5-9-4.
-//! Printed identifiers stand for the phonetic callsign and named fixes.
+//! Named fixes retain their published spelling in both forms.
 use super::{ALTIMETER, Procedure};
 
 const DIGITS: [&str; 10] = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner",
 ];
 fn digits(n: &str) -> String {
     n.bytes()
@@ -47,7 +47,7 @@ fn altitude(ft: i32) -> String {
     }
     parts.join(" ")
 }
-fn title(p: &Procedure) -> Result<String, String> {
+fn title(p: &Procedure, speech: bool) -> Result<String, String> {
     let id = p
         .procedure_id
         .as_deref()
@@ -88,7 +88,11 @@ fn title(p: &Procedure) -> Result<String, String> {
             return Err(format!("Invalid procedure suffix {id}"));
         }
         name.push(' ');
-        name.push_str(alphabet[(letter.as_bytes()[0] - b'A') as usize]);
+        name.push_str(if speech {
+            alphabet[(letter.as_bytes()[0] - b'A') as usize]
+        } else {
+            letter
+        });
     }
     if !matches!(base, "VOR" | "VDM" | "GPS" | "LOC" | "LDA" | "RNV" | "LBC") {
         let runway = base.get(1..).ok_or("Missing runway")?;
@@ -104,15 +108,51 @@ fn title(p: &Procedure) -> Result<String, String> {
             .ok()
             .filter(|n| (1..=36).contains(n))
             .ok_or_else(|| format!("Invalid runway in {id}"))?;
-        name.push_str(&format!(" runway {}{side}", digits(&n.to_string())));
+        name.push_str(&format!(
+            " runway {}{side}",
+            if speech {
+                digits(&n.to_string())
+            } else {
+                n.to_string()
+            }
+        ));
     }
     Ok(format!("{name} approach"))
 }
 
-pub(super) struct Call {
-    pub message: String,
-    pub readback: String,
+#[derive(Debug, PartialEq, Clone)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct Words {
+    pub text: String,
+    pub spoken: String,
 }
+
+pub(super) struct Call {
+    pub message: Words,
+    pub readback: Words,
+}
+fn voice(line: &str) -> String {
+    line.replace("N172SP", "November one seven two Sierra Papa")
+}
+fn pair((text, read): (String, String), (spoken, reply): (String, String)) -> Call {
+    Call {
+        message: Words {
+            text,
+            spoken: voice(&spoken),
+        },
+        readback: Words {
+            text: read,
+            spoken: voice(&reply),
+        },
+    }
+}
+fn written_altitude(ft: i32) -> String {
+    if ft.abs() < 1000 {
+        return ft.to_string();
+    }
+    format!("{},{:03}", ft / 1000, ft.unsigned_abs() % 1000)
+}
+
 pub(super) fn clearance(
     p: &Procedure,
     fix: &str,
@@ -120,42 +160,115 @@ pub(super) fn clearance(
     minimum: bool,
     vector: Option<(f64, f64)>,
 ) -> Result<Call, String> {
-    let name = title(p)?;
-    let alt = altitude(ft.round() as i32);
-    let (position, command, reply) = if let Some((distance_nm, heading)) = vector {
-        let miles = distance_nm.round() as u32;
-        let position = format!(
-            "{} {} from {fix}, ",
-            distance(miles),
-            if miles == 1 { "mile" } else { "miles" }
-        );
-        let heading = digits(&format!(
-            "{:03}",
-            if heading == 0. { 360 } else { heading as i32 }
-        ));
-        let course = match p.approach_type.as_deref() {
-            Some("LOC" | "ILS" | "LDA" | "LDA/DME") => "the localizer",
-            _ => "the final approach course",
+    let render = |speech: bool| -> Result<_, String> {
+        let name = title(p, speech)?;
+        let ft = ft.round() as i32;
+        let alt = if speech {
+            altitude(ft)
+        } else {
+            written_altitude(ft)
         };
-        (
-            position,
-            format!("turn right heading {heading}, maintain {alt} until established on {course}"),
-            format!("right heading {heading}, {alt} until established"),
-        )
-    } else {
-        let relation = if minimum { "at or above" } else { "at" };
-        let instruction = format!("cross {fix} {relation} {alt}");
-        (String::new(), instruction.clone(), instruction)
+        let (position, command, reply) = if let Some((distance_nm, heading)) = vector {
+            let miles = distance_nm.round() as u32;
+            let position = format!(
+                "{} {} from {fix}, ",
+                if speech {
+                    distance(miles)
+                } else {
+                    miles.to_string()
+                },
+                if miles == 1 { "mile" } else { "miles" }
+            );
+            let heading = format!("{:03}", if heading == 0. { 360 } else { heading as i32 });
+            let heading = if speech { digits(&heading) } else { heading };
+            let course = match p.approach_type.as_deref() {
+                Some("LOC" | "ILS" | "LDA" | "LDA/DME") => "the localizer",
+                _ => "the final approach course",
+            };
+            (
+                position,
+                format!(
+                    "turn right heading {heading}, maintain {alt} until established on {course}"
+                ),
+                format!("right heading {heading}, {alt} until established"),
+            )
+        } else {
+            let relation = if minimum { "at or above" } else { "at" };
+            let instruction = format!("cross {fix} {relation} {alt}");
+            (String::new(), instruction.clone(), instruction)
+        };
+        let setting = if speech {
+            digits(&format!("{:.0}", ALTIMETER * 100.))
+        } else {
+            format!("{ALTIMETER:.2}")
+        };
+        Ok((
+            format!("N172SP, altimeter {setting}, {position}{command}, cleared {name}."),
+            format!("N172SP, {reply}, cleared {name}."),
+        ))
     };
-    let setting = digits(&format!("{:.0}", ALTIMETER * 100.));
-    Ok(Call {
-        message: format!("N172SP, altimeter {setting}, {position}{command}, cleared {name}."),
-        readback: format!("N172SP, {reply}, cleared {name}."),
-    })
+    Ok(pair(render(false)?, render(true)?))
 }
 pub(super) fn missed() -> Call {
-    Call {
-        message: "N172SP, go around, fly the published missed approach.".into(),
-        readback: "N172SP, going around, flying the published missed approach.".into(),
+    let words = (
+        "N172SP, go around, fly the published missed approach.".into(),
+        "N172SP, going around, flying the published missed approach.".into(),
+    );
+    pair(words.clone(), words)
+}
+
+pub(super) fn tower_name(name: &str) -> String {
+    let words = name
+        .split_whitespace()
+        .map(|s| {
+            let mut chars = s.chars();
+            format!(
+                "{}{}",
+                chars.next().unwrap(),
+                chars.as_str().to_ascii_lowercase()
+            )
+        })
+        .collect::<Vec<_>>();
+    format!("{} Tower", words.join(" "))
+}
+pub(super) fn transfer(tower: &str, khz: u32) -> Call {
+    let mut fraction = format!("{:03}", khz % 1000);
+    while fraction.len() > 1 && fraction.ends_with('0') {
+        fraction.pop();
     }
+    let mhz = (khz / 1000).to_string();
+    let render = |freq: String| {
+        (
+            format!("N172SP, contact {tower} {freq}."),
+            format!("{tower} {freq}, N172SP."),
+        )
+    };
+    pair(
+        render(format!("{mhz}.{fraction}")),
+        render(format!("{} point {}", digits(&mhz), digits(&fraction))),
+    )
+}
+pub(super) fn check_in(tower: &str, approach: &Words) -> Words {
+    let say = |name: &str| format!("{tower}, N172SP, {name}, final.");
+    Words {
+        text: say(&approach.text),
+        spoken: voice(&say(&approach.spoken)),
+    }
+}
+pub(super) fn approach(p: &Procedure) -> Result<Words, String> {
+    Ok(Words {
+        text: title(p, false)?,
+        spoken: title(p, true)?,
+    })
+}
+pub(super) fn landing(tower: &str, approach: &Words) -> Option<Call> {
+    let render = |name: &str| {
+        let (_, end) = name.split_once(" runway ")?;
+        let runway = end.strip_suffix(" approach")?;
+        Some((
+            format!("N172SP, {tower}, runway {runway}, cleared to land."),
+            format!("Runway {runway}, cleared to land, N172SP."),
+        ))
+    };
+    Some(pair(render(&approach.text)?, render(&approach.spoken)?))
 }

@@ -31,6 +31,10 @@ pub enum Coupling {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Deserialize))]
 pub enum Action {
+    Radio(usize, super::radios::Input),
+    Dg(bool),
+    CheckIn,
+    Repeat,
     AP,
     FD,
     YD,
@@ -89,6 +93,10 @@ pub struct Panel {
     armed: Option<Coupling>,
     coupled: Option<Coupling>,
     glide: Option<V>,
+    dg: bool,
+    reset_ticks: u8,
+    intercept_heading: f64,
+    gps_glide: bool,
     ils: bool,
     glide_armed: bool,
     alt_armed: bool,
@@ -170,9 +178,13 @@ impl Flight {
         self.panel = Some(Panel {
             unit,
             source,
-            radio: source,
+            radio: self.radio_source(0),
+            dg: false,
+            reset_ticks: 0,
+            intercept_heading: self.heading,
+            gps_glide: glide == Some(V::GP),
             glide,
-            ils: glide == Some(V::GS),
+            ils: self.radio_has_gs(),
             ap: true,
             fd: unit == Unit::Gfc500,
             yd: false,
@@ -228,6 +240,9 @@ impl Flight {
             .filter(|(a, b)| a > b && faf.is_some_and(|at| i < at))
             .and_then(|_| leg.reference(g.distance_nm));
         let needle = self.needle(&g);
+        let alternate = self.receiver.source == Source::GPS
+            && self.panel.is_some_and(|p| p.source == Source::LOC);
+        let slope = if alternate { self.radio_slope() } else { slope };
         Signals {
             heading: self.heading,
             track: normalize_heading(self.track - self.mag_var),
@@ -241,17 +256,24 @@ impl Flight {
             slope,
             descent,
             leg: i,
-            vertical_signal: i >= self.route.final_start
-                && !self.missed
+            vertical_signal: !self.missed
                 && !self.waiting_toga
-                && if self.receiver.service == Some("GS") {
-                    self.route
-                        .map
-                        .is_some_and(|m| self.pos.distance(self.route.legs[m].end) <= 10.)
+                && slope.is_some()
+                && if alternate {
+                    needle.deviation.is_some()
                 } else {
-                    self.receiver.service.is_some()
-                        && needle.phase != "TERM"
-                        && needle.phase != "ENR"
+                    self.panel.is_some_and(|p| p.source == self.receiver.source)
+                        && i >= self.route.final_start
+                        && if self.receiver.service == Some("GS") {
+                            needle.deviation.is_some()
+                                && self.route.map.is_some_and(|m| {
+                                    self.pos.distance(self.route.legs[m].end) <= 10.
+                                })
+                        } else {
+                            self.receiver.service.is_some()
+                                && needle.phase != "TERM"
+                                && needle.phase != "ENR"
+                        }
                 },
             on_segment: g.distance_nm <= leg.length,
             at_faf: faf.is_some_and(|at| i + 1 >= at),
@@ -261,11 +283,11 @@ impl Flight {
 
     pub(super) fn deviation(&self) -> Option<f64> {
         let leg = self.active()?;
-        if self.receiver.service.is_none() {
+        if self.selected_service().is_none() {
             return None;
         }
-        let profile = if let Some(p) = self.panel {
-            if self.missed || self.waiting_toga || p.source != p.radio {
+        let profile = if self.panel.is_some() {
+            if self.missed || self.waiting_toga {
                 return None;
             }
             let s = self.signals();
@@ -299,7 +321,32 @@ impl Flight {
         ])
     }
 
+    pub(super) fn retune(&mut self) {
+        let radio = self.radio_source(0);
+        let ils = self.radio_has_gs();
+        if let Some(p) = &mut self.panel {
+            p.radio = radio;
+            p.ils = ils;
+            if p.source != Source::GPS {
+                if p.coupled.is_some() {
+                    self.controls.lateral = L::ROL
+                }
+                p.clear_course(&mut self.controls);
+                p.source = radio;
+                p.glide = (radio == Source::LOC && p.ils).then_some(V::GS);
+            }
+        }
+    }
     pub fn control(&mut self, action: Action) -> Result<(), String> {
+        if let Action::Radio(index, input) = action {
+            return self.radio_input(index, input);
+        }
+        if action == Action::Repeat {
+            return self.repeat();
+        }
+        if action == Action::CheckIn {
+            return self.check_in();
+        }
         if self.active().is_none() || self.waiting_toga {
             return Err("No active flying leg".into());
         }
@@ -333,6 +380,7 @@ impl Flight {
         p.disconnect_ticks = p.disconnect_ticks.saturating_sub(1);
         p.baro_ticks = p.baro_ticks.saturating_sub(1);
         p.vs_ticks = p.vs_ticks.saturating_sub(1);
+        p.reset_ticks = p.reset_ticks.saturating_sub(1);
         p.alert_ticks = p.alert_ticks.saturating_sub(1);
         p.capture_ticks = p.capture_ticks.saturating_sub(1);
         p.capture(&mut self.controls, s);
@@ -442,6 +490,29 @@ impl Panel {
             _ => None,
         }
     }
+    fn dg_radio(self) -> bool {
+        self.dg && self.unit == Unit::Kap140 && self.source != Source::GPS
+    }
+    // 172S supplement 15. The DG installation supplies course datum through
+    // the heading bug. ROL retains a radar vector instead of a 45° intercept.
+    pub(super) fn dg_target(self, c: Controls, needle: super::Needle) -> Option<f64> {
+        if !self.dg_radio() {
+            return None;
+        }
+        let reverse = self.armed.or(self.coupled) == Some(Coupling::REV);
+        let course = c.heading_deg + if reverse { 180. } else { 0. };
+        if self.coupled.is_some() {
+            return Some(course);
+        }
+        if self.armed.is_none() || c.lateral != L::HDG {
+            return None;
+        }
+        if self.reset_ticks > 0 || needle.flag.is_some() {
+            return Some(self.intercept_heading);
+        }
+        let sense = if reverse { -1. } else { 1. };
+        Some(course - 45. * sense * needle.deviation?.signum())
+    }
     pub(super) fn reverse(self) -> bool {
         // The route already expresses BC in the inbound direction.
         self.unit == Unit::Kap140
@@ -457,6 +528,7 @@ impl Panel {
         self.vs_ticks = 0;
     }
     fn clear_course(&mut self, c: &mut Controls) {
+        self.reset_ticks = 0;
         self.armed = None;
         self.coupled = None;
         self.glide_armed = false;
@@ -473,19 +545,22 @@ impl Panel {
     fn input(&mut self, action: Action, c: &mut Controls, s: Signals) -> Result<(), String> {
         use Action::*;
         match action {
+            Dg(enabled) => {
+                self.dg = enabled;
+                self.reset_ticks = 0;
+            }
             Power(v) => c.speed_kt = v,
             Wind(v) => c.wind_kt = v,
             WindFrom(v) => c.wind_from_deg = v,
             Heading(v) => c.heading_deg = normalize_heading(bounded(v, 0., 360.)?),
             ToggleSource => {
-                if s.missed || self.radio == Source::GPS {
+                if s.missed {
                     return Err("No alternate source".into());
                 }
                 if self.coupled.is_some() {
                     c.lateral = L::ROL
                 }
                 self.clear_course(c);
-                self.course = None;
                 self.source = if self.source == Source::GPS {
                     self.radio
                 } else {
@@ -493,6 +568,8 @@ impl Panel {
                 };
                 self.glide = if self.source == Source::LOC && self.ils {
                     Some(V::GS)
+                } else if self.source == Source::GPS && self.gps_glide {
+                    Some(V::GP)
                 } else {
                     None
                 };
@@ -502,9 +579,7 @@ impl Panel {
             }
             Course(v) => self.course = Some(normalize_heading(bounded(v, 0., 360.)?)),
             AutoCourse => self.course = None,
-            TurnHeading(n) if self.unit == Unit::Gfc500 => {
-                c.heading_deg = normalize_heading(c.heading_deg + f64::from(n))
-            }
+            TurnHeading(n) => c.heading_deg = normalize_heading(c.heading_deg + f64::from(n)),
             SyncHeading if self.unit == Unit::Gfc500 => {
                 c.heading_deg = normalize_heading(
                     if c.lateral == L::TRK {
@@ -581,6 +656,10 @@ impl Panel {
                     let tracking = self.coupled.is_some();
                     self.clear_course(c);
                     self.armed = Some(mode);
+                    if self.dg_radio() {
+                        self.reset_ticks = 50;
+                        self.intercept_heading = c.heading_deg;
+                    }
                     if tracking {
                         c.lateral = L::ROL;
                     }
@@ -624,6 +703,9 @@ impl Panel {
                 self.glide_armed = mode == Coupling::APR && self.glide.is_some();
             }
         }
+        if c.vertical == V::GS && !s.vertical_signal {
+            self.hold(c, s.altitude);
+        }
         if self.glide_armed
             && s.vertical_signal
             && self.coupled == Some(Coupling::APR)
@@ -661,6 +743,9 @@ impl Panel {
             }
             V::VS => c.vs_fpm,
             V::PROFILE => unreachable!("headless route only"),
+            // Moving past the GS site can remove the signal between the
+            // lateral update and the next capture pass.
+            V::GS if !s.vertical_signal => 0.,
             V::GS | V::GP => follow(s.slope.expect("validated approach")).min(0.),
             V::VNAV => follow(s.descent.expect("validated VNAV")).min(0.),
             V::LVL => 0.,

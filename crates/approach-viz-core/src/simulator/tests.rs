@@ -35,6 +35,17 @@ fn leg(sequence: i32, name: &str, kind: &str) -> route::InputLeg {
 
 fn procedure() -> Procedure {
     Procedure {
+        radio_data: Some(radios::RadioData {
+            channels: vec![radios::Channel {
+                role: "APCH/P".into(),
+                khz: 127600,
+                name: "NEWARK".into(),
+                sector: String::new(),
+            }],
+            stations: vec![],
+            runway: "06".into(),
+        }),
+        narrow: false,
         lesson: false,
         procedure_id: Some("R01".into()),
         approach_type: Some("RNAV".into()),
@@ -551,7 +562,13 @@ fn kcdw_apart_localizer_is_outside_standard_coverage_then_pegs_inside_sector() {
         lat: 40.86688888888889,
         lon: -74.28698888888889,
         mag_var: -13.,
-        course: 222.6,
+        course: Some(222.6),
+        khz: 111750,
+        vor_class: None,
+        gs_lat: None,
+        gs_lon: None,
+        gs_elevation_ft: None,
+        gs_angle: None,
         width_deg: Some(6.),
         field_elevation_ft: Some(172.),
     });
@@ -594,8 +611,8 @@ fn kcdw_apart_localizer_is_outside_standard_coverage_then_pegs_inside_sector() {
     assert_eq!(n.deviation, None);
     assert_eq!(f.lesson.log.len(), 1);
     assert_eq!(
-        f.lesson.log[0].message,
-        "N172SP, altimeter two nine nine two, cross APART at or above three thousand, cleared localizer runway two two approach."
+        f.lesson.log[0].spoken,
+        "November one seven two Sierra Papa, altimeter two niner niner two, cross APART at or above three thousand, cleared localizer runway two two approach."
     );
     assert!(f.findings.is_empty());
     f.control(Action::APR).unwrap();
@@ -631,7 +648,13 @@ fn vor_obs_to_from_back_course_and_gps_scales() {
         lat: 40.,
         lon: -74.,
         mag_var: -10.,
-        course: 10.,
+        course: Some(10.),
+        khz: 111750,
+        vor_class: None,
+        gs_lat: None,
+        gs_lon: None,
+        gs_elevation_ft: None,
+        gs_angle: None,
         width_deg: None,
         field_elevation_ft: None,
     });
@@ -693,37 +716,39 @@ fn faa_vector_and_published_entry_clearances_and_readbacks() {
         p.procedure_id = Some(id.into());
         let v = phraseology::clearance(&p, "DOWDY", 2400., false, Some((4.1, 243.))).unwrap();
         assert_eq!(
-            v.message,
+            v.message.spoken,
             format!(
-                "N172SP, altimeter two nine nine two, four miles from DOWDY, turn right heading two four three, maintain two thousand four hundred until established on {course}, cleared {name} approach."
+                "November one seven two Sierra Papa, altimeter two niner niner two, four miles from DOWDY, turn right heading two four three, maintain two thousand four hundred until established on {course}, cleared {name} approach."
             )
         );
         assert_eq!(
-            v.readback,
+            v.readback.spoken,
             format!(
-                "N172SP, right heading two four three, two thousand four hundred until established, cleared {name} approach."
+                "November one seven two Sierra Papa, right heading two four three, two thousand four hundred until established, cleared {name} approach."
             )
         );
         let direct = phraseology::clearance(&p, "APART", 3000., true, None).unwrap();
         assert_eq!(
-            direct.message,
+            direct.message.spoken,
             format!(
-                "N172SP, altimeter two nine nine two, cross APART at or above three thousand, cleared {name} approach."
+                "November one seven two Sierra Papa, altimeter two niner niner two, cross APART at or above three thousand, cleared {name} approach."
             )
         );
         assert_eq!(
-            direct.readback,
-            format!("N172SP, cross APART at or above three thousand, cleared {name} approach.")
+            direct.readback.spoken,
+            format!(
+                "November one seven two Sierra Papa, cross APART at or above three thousand, cleared {name} approach."
+            )
         );
     }
     let go = phraseology::missed();
     assert_eq!(
-        go.message,
-        "N172SP, go around, fly the published missed approach."
+        go.message.spoken,
+        "November one seven two Sierra Papa, go around, fly the published missed approach."
     );
     assert_eq!(
-        go.readback,
-        "N172SP, going around, flying the published missed approach."
+        go.readback.spoken,
+        "November one seven two Sierra Papa, going around, flying the published missed approach."
     );
 }
 
@@ -739,12 +764,12 @@ fn direct_entry_respects_exact_altitudes_ceilings_and_windows() {
         let mut f = Flight::new(&p, 3200., 70.).unwrap();
         let tx = &f.lesson.log[0];
         assert_eq!(
-            tx.message,
-            "N172SP, altimeter two nine nine two, cross A at three thousand, cleared RNAV runway one approach."
+            tx.spoken,
+            "November one seven two Sierra Papa, altimeter two niner niner two, cross A at three thousand, cleared RNAV runway one approach."
         );
         assert_eq!(
-            tx.readback,
-            "N172SP, cross A at three thousand, cleared RNAV runway one approach."
+            tx.readback.spoken,
+            "November one seven two Sierra Papa, cross A at three thousand, cleared RNAV runway one approach."
         );
         fly(&mut f, 820);
         assert_eq!(f.restriction_misses, 1);
@@ -757,9 +782,220 @@ fn direct_entry_respects_exact_altitudes_ceilings_and_windows() {
             let lower = Flight::new(&p, 2700., 70.).unwrap();
             assert!(
                 lower.lesson.log[0]
-                    .message
+                    .spoken
                     .contains("at two thousand seven hundred,")
             );
         }
     }
+}
+
+#[test]
+fn dual_radios_channels_and_station_flags() {
+    use Action::Radio;
+    use radios::{Band::*, Input::*};
+    let mut p = procedure();
+    p.approach_type = Some("ILS".into());
+    p.station = Some(navigation::Station {
+        ident: "ITEB".into(),
+        lat: 40.,
+        lon: -74.,
+        mag_var: -12.,
+        course: Some(12.),
+        khz: 111750,
+        gs_lat: None,
+        gs_lon: None,
+        gs_elevation_ft: None,
+        gs_angle: Some(3.),
+        width_deg: Some(5.7),
+        field_elevation_ft: Some(8.),
+        vor_class: None,
+    });
+    p.radio_data
+        .as_mut()
+        .unwrap()
+        .stations
+        .push(navigation::Station {
+            ident: "TEB".into(),
+            course: None,
+            width_deg: None,
+            khz: 108400,
+            vor_class: Some("T".into()),
+            gs_lat: None,
+            gs_lon: None,
+            gs_elevation_ft: None,
+            gs_angle: None,
+            ..p.station.clone().unwrap()
+        });
+    let mut f = Flight::new(&p, 2000., 70.).unwrap();
+    f.install(Unit::Kap140, "ILS").unwrap();
+    assert_eq!(f.snapshot().service, Some("GS"));
+    assert_eq!(
+        f.snapshot().idents[0].as_ref().unwrap().morse,
+        ".. - . -..."
+    );
+    assert_eq!(f.snapshot().idents[1].as_ref().unwrap().name, "TEB");
+    f.control(Action::APR).unwrap();
+    assert_eq!(f.controls.lateral, Lateral::LOC);
+    f.control(Radio(1, Obs(180))).unwrap();
+    assert_eq!(f.snapshot().nav2.unwrap().from, Some(true));
+    f.control(Radio(0, Swap(Nav))).unwrap();
+    assert_eq!(f.controls.lateral, Lateral::ROL);
+    assert!(f.snapshot().needle.unwrap().flag.is_some());
+    assert!(f.snapshot().deviation_ft.is_none());
+    f.control(Radio(0, Swap(Nav))).unwrap();
+    assert!(f.snapshot().needle.unwrap().flag.is_none());
+    f.pos.z = 26.;
+    assert!(f.snapshot().idents.iter().all(Option::is_none));
+    assert!(f.snapshot().nav2.unwrap().flag.is_some());
+    f.control(Radio(1, Tune(Com, 136975))).unwrap();
+    f.control(Radio(1, Outer(Com, 1))).unwrap();
+    f.control(Radio(1, Fine)).unwrap();
+    f.control(Radio(1, Inner(Com, 1))).unwrap();
+    assert_eq!(f.radios.stack.units[1].com.standby, Some(118000));
+    assert!(f.control(Radio(1, Tune(Com, 118005))).is_err());
+    assert!(f.control(Radio(1, Tune(Nav, 111725))).is_err());
+    p.narrow = true;
+    p.station.as_mut().unwrap().gs_angle = None;
+    let mut f = Flight::new(&p, 2000., 70.).unwrap();
+    assert_eq!(f.snapshot().service, None);
+    f.control(Radio(1, Tune(Com, 118015))).unwrap();
+    f.control(Radio(1, Fine)).unwrap();
+    f.control(Radio(1, Inner(Com, 1))).unwrap();
+    assert_eq!(f.radios.stack.units[1].com.standby, Some(118025));
+}
+
+#[test]
+fn vector_and_transfer_have_separate_print_and_radio_forms() {
+    let mut p = procedure();
+    p.procedure_id = Some("I06-Z".into());
+    p.approach_type = Some("ILS".into());
+    let call = phraseology::clearance(&p, "VINGS", 2000., false, Some((1.9, 80.))).unwrap();
+    assert_eq!(
+        call.message.text,
+        "N172SP, altimeter 29.92, 2 miles from VINGS, turn right heading 080, maintain 2,000 until established on the localizer, cleared ILS Z runway 6 approach."
+    );
+    assert_eq!(
+        call.message.spoken,
+        "November one seven two Sierra Papa, altimeter two niner niner two, two miles from VINGS, turn right heading zero eight zero, maintain two thousand until established on the localizer, cleared ILS Zulu runway six approach."
+    );
+    assert_eq!(
+        call.readback.text,
+        "N172SP, right heading 080, 2,000 until established, cleared ILS Z runway 6 approach."
+    );
+    assert_eq!(
+        call.readback.spoken,
+        "November one seven two Sierra Papa, right heading zero eight zero, two thousand until established, cleared ILS Zulu runway six approach."
+    );
+    let call = phraseology::transfer("Teterboro Tower", 119500);
+    assert_eq!(call.message.text, "N172SP, contact Teterboro Tower 119.5.");
+    assert_eq!(
+        call.message.spoken,
+        "November one seven two Sierra Papa, contact Teterboro Tower one one niner point five."
+    );
+    assert_eq!(call.readback.text, "Teterboro Tower 119.5, N172SP.");
+    assert_eq!(
+        call.readback.spoken,
+        "Teterboro Tower one one niner point five, November one seven two Sierra Papa."
+    );
+}
+
+#[test]
+fn selected_com_gates_handoff_and_tower_clearance() {
+    use radios::{Band::Com, Input::*};
+    let mut p = procedure();
+    p.lesson = true;
+    p.procedure_id = Some("R06-Y".into());
+    p.final_legs[1].is_final_approach_fix = true;
+    p.radio_data
+        .as_mut()
+        .unwrap()
+        .channels
+        .push(radios::Channel {
+            role: "LCL/P".into(),
+            khz: 119500,
+            name: "TETERBORO".into(),
+            sector: String::new(),
+        });
+    let mut f = Flight::new(&p, 2000., 70.).unwrap();
+    assert_eq!(f.snapshot().transmission.unwrap().khz, 127600);
+    f.acknowledge(0);
+    f.control(Action::Radio(1, Mic)).unwrap();
+    f.pos = f.route.legs[0].end.offset(180., 1.);
+    fly(&mut f, 202);
+    assert!(f.lesson.transferred);
+    assert!(f.snapshot().transmission.is_none());
+    f.control(Action::Radio(0, Mic)).unwrap();
+    f.control(Action::Repeat).unwrap();
+    assert_eq!(
+        f.snapshot().transmission.unwrap().text,
+        "N172SP, contact Teterboro Tower 119.5."
+    );
+    f.acknowledge(1);
+    assert!(f.control(Action::CheckIn).is_err());
+    assert!(
+        f.findings
+            .iter()
+            .any(|x| x.message.contains("wrong frequency"))
+    );
+    f.control(Action::Radio(0, Swap(Com))).unwrap();
+    f.control(Action::CheckIn).unwrap();
+    let tx = f.snapshot().transmission.unwrap();
+    assert_eq!(tx.khz, 119500);
+    assert_eq!(
+        tx.text,
+        "N172SP, Teterboro Tower, runway 6, cleared to land."
+    );
+    assert_eq!(
+        tx.spoken,
+        "November one seven two Sierra Papa, Teterboro Tower, runway six, cleared to land."
+    );
+    assert_eq!(tx.readback.text, "Runway 6, cleared to land, N172SP.");
+    assert_eq!(
+        tx.readback.spoken,
+        "Runway six, cleared to land, November one seven two Sierra Papa."
+    );
+    f.finish_handoff();
+    assert!(
+        !f.findings
+            .iter()
+            .any(|x| x.message.contains("Missed tower"))
+    );
+}
+
+#[test]
+fn missed_transfer_is_graded_at_map_even_when_unheard() {
+    let mut p = procedure();
+    p.lesson = true;
+    p.final_legs[1].is_final_approach_fix = true;
+    let mut map = p.final_legs.pop().unwrap();
+    map.is_missed_approach = true;
+    map.is_map = true;
+    p.missed_legs = Some(vec![map]);
+    p.radio_data
+        .as_mut()
+        .unwrap()
+        .channels
+        .push(radios::Channel {
+            role: "LCL/P".into(),
+            khz: 119500,
+            name: "TETERBORO".into(),
+            sector: String::new(),
+        });
+    let mut f = Flight::new(&p, 2000., 70.).unwrap();
+    f.apply(Controls {
+        lateral: Lateral::NAV,
+        ..f.controls
+    })
+    .unwrap();
+    f.acknowledge(0);
+    f.control(Action::Radio(1, radios::Input::Mic)).unwrap();
+    assert!(f.snapshot().transmission.is_none());
+    assert_eq!(fly(&mut f, 10000), 1);
+    assert!(
+        f.findings
+            .iter()
+            .any(|x| x.message.contains("Missed tower hand-off"))
+    );
+    assert!(!f.report().log.last().unwrap().heard);
+    assert!(f.report().readback < 15);
 }

@@ -14,7 +14,13 @@ pub struct Station {
     pub lat: f64,
     pub lon: f64,
     pub mag_var: f64,
-    pub course: f64,
+    pub course: Option<f64>,
+    pub khz: u32,
+    pub vor_class: Option<String>,
+    pub gs_angle: Option<f64>,
+    pub gs_lat: Option<f64>,
+    pub gs_lon: Option<f64>,
+    pub gs_elevation_ft: Option<f64>,
     pub width_deg: Option<f64>,
     pub field_elevation_ft: Option<f64>,
 }
@@ -50,6 +56,41 @@ pub(super) struct Receiver {
     pub service: Option<&'static str>,
 }
 
+#[derive(Debug, PartialEq)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct Ident<'a> {
+    pub name: &'a str,
+    pub morse: String,
+    pub radial: Option<f64>,
+}
+impl Station {
+    pub fn vor_range(&self) -> f64 {
+        if self.vor_class.as_deref() == Some("T") {
+            25.
+        } else {
+            40.
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.ident.is_empty()
+            || !(108000..=117950).contains(&self.khz)
+            || self.khz % 50 != 0
+            || self.width_deg.is_some() && self.course.is_none()
+            || self.gs_lat.is_some_and(|v| !(-90.0..=90.).contains(&v))
+            || self.gs_lon.is_some_and(|v| !(-180.0..=180.).contains(&v))
+            || self.gs_elevation_ft.is_some_and(|v| !v.is_finite())
+            || self.gs_angle.is_some_and(|a| !(0.1..=9.99).contains(&a))
+            || !(-90.0..=90.).contains(&self.lat)
+            || !(-180.0..=180.).contains(&self.lon)
+            || !(-180.0..=180.).contains(&self.mag_var)
+            || self.course.is_some_and(|c| !(0.0..=360.).contains(&c))
+            || self.width_deg.is_some_and(|w| !(0.1..=20.).contains(&w))
+        {
+            return Err("Invalid navigation station".into());
+        }
+        Ok(())
+    }
+}
 impl Source {
     pub(super) fn for_type(kind: &str) -> Self {
         match kind {
@@ -66,14 +107,9 @@ impl Receiver {
         let kind = p.approach_type.as_deref().unwrap_or("");
         let source = Source::for_type(kind);
         let station = if let Some(st) = p.station.clone() {
-            if st.ident.is_empty()
-                || !(-90.0..=90.).contains(&st.lat)
-                || !(-180.0..=180.).contains(&st.lon)
-                || !(-180.0..=180.).contains(&st.mag_var)
-                || !(0.0..=360.).contains(&st.course)
-                || st.width_deg.is_some_and(|w| !(0.1..=20.).contains(&w))
-            {
-                return Err("Invalid navigation station".into());
+            st.validate()?;
+            if st.course.is_none() {
+                return Err("Missing final course".into());
             }
             let (x, z) = lat_lon_to_local(st.lat, st.lon, p.ref_lat, p.ref_lon);
             Some((st, Position { x, z }))
@@ -82,7 +118,7 @@ impl Receiver {
         };
         let has = |name: &str| p.minima.iter().any(|m| m == name);
         let service = match kind {
-            "ILS" => Some("GS"),
+            "ILS" if station.as_ref().is_some_and(|(s, _)| s.gs_angle.is_some()) => Some("GS"),
             "RNAV" | "GPS" if has("LPV") => Some("LPV"),
             "RNAV" | "GPS" if has("LNAV/VNAV") => Some("LNAV/VNAV"),
             "RNAV/RNP" if p.minima.iter().any(|m| m.starts_with("RNP ")) => Some("RNP"),
@@ -178,11 +214,116 @@ impl Flight {
             }
             return needle;
         }
-        needle.phase = "";
-        needle.from = None;
-        needle.deviation = None;
-        let Some((st, antenna)) = &self.receiver.station else {
-            needle.flag = Some("Station unavailable");
+        self.radio_needle(g, 0)
+    }
+
+    pub(super) fn selected_service(&self) -> Option<&'static str> {
+        match self.panel {
+            Some(p) if p.source != self.receiver.source => {
+                (p.source == Source::LOC && self.radio_has_gs()).then_some("GS")
+            }
+            _ => self.receiver.service,
+        }
+    }
+
+    pub(super) fn radio_has_gs(&self) -> bool {
+        if self.receiver.source == Source::GPS {
+            return self.tuned(0).is_some_and(|(st, _)| {
+                st.gs_angle.is_some()
+                    && st.gs_lat.is_some()
+                    && st.gs_lon.is_some()
+                    && st.gs_elevation_ft.is_some()
+            });
+        }
+        self.receiver.service == Some("GS")
+            && self.route.glide_error.is_none()
+            && self.tuned(0).is_some()
+    }
+
+    // A separately tuned ILS during a GPS lesson cannot borrow the GPS
+    // vertical path. Use the PI glideslope site, elevation and angle.
+    pub(super) fn radio_slope(&self) -> Option<f64> {
+        let (st, _) = self.tuned(0)?;
+        let (x, z) = lat_lon_to_local(st.gs_lat?, st.gs_lon?, self.ref_lat, self.ref_lon);
+        let (sin, cos) = (st.course? + st.mag_var).to_radians().sin_cos();
+        let along = (x - self.pos.x) * sin - (z - self.pos.z) * cos;
+        if !(0.0..=10.).contains(&along) {
+            return None;
+        }
+        Some(st.gs_elevation_ft? + along * 6076.12 * st.gs_angle?.to_radians().tan())
+    }
+
+    pub(super) fn tuned(&self, index: usize) -> Option<&(Station, Position)> {
+        let khz = self.radios.stack.units[index].nav.active?;
+        let primary = self
+            .receiver
+            .station
+            .as_ref()
+            .filter(|(st, _)| st.khz == khz);
+        if index == 0 && self.receiver.source != Source::GPS {
+            return primary;
+        }
+        self.radios
+            .stations
+            .iter()
+            .chain(primary)
+            .filter(|(st, _)| st.khz == khz)
+            .min_by(|a, b| self.pos.distance(a.1).total_cmp(&self.pos.distance(b.1)))
+    }
+
+    pub(super) fn radio_source(&self, index: usize) -> Source {
+        match self.tuned(index) {
+            None => Source::NAV,
+            Some((st, _)) if st.width_deg.is_none() => Source::VOR,
+            Some(_)
+                if self.receiver.source == Source::BC
+                    && self.receiver.station.as_ref().is_some_and(|(st, _)| {
+                        Some(st.khz) == self.radios.stack.units[index].nav.active
+                    }) =>
+            {
+                Source::BC
+            }
+            Some(_) => Source::LOC,
+        }
+    }
+    pub(super) fn ident(&self, index: usize) -> Option<Ident<'_>> {
+        let (station, antenna) = self.tuned(index)?;
+        let g = self.active()?.guidance(self.pos, self.mag_var, self.cursor);
+        let needle = self.radio_needle(&g, index);
+        needle.deviation?;
+        Some(Ident {
+            name: &station.ident,
+            morse: super::radios::morse(&station.ident),
+            radial: station
+                .width_deg
+                .is_none()
+                .then(|| normalize_heading(antenna.bearing(self.pos) - station.mag_var)),
+        })
+    }
+
+    pub(super) fn radio_needle(&self, g: &Guidance<'_>, index: usize) -> Needle {
+        let source = self.radio_source(index);
+        let panel = self.panel;
+        let selected = if index == 1 {
+            Some(self.radios.stack.obs2)
+        } else {
+            panel.and_then(|p| p.course)
+        };
+        let mut needle = Needle {
+            course_deg: selected
+                .or_else(|| self.receiver.station.as_ref()?.0.course)
+                .unwrap_or(g.course_deg),
+            scale: 1.,
+            phase: "",
+            deviation: None,
+            from: None,
+            range_nm: None,
+            flag: None,
+            steering_course: g.course_deg,
+            displacement_nm: 0.,
+        };
+        let Some((st, antenna)) = self.tuned(index) else {
+            needle.flag = Some("NAV signal unavailable");
             return needle;
         };
         let range = self.pos.distance(*antenna);
@@ -192,11 +333,15 @@ impl Flight {
         let automatic = if vor && g.fix == st.ident && g.kind == "CF" {
             g.course_deg
         } else {
-            st.course
+            st.course.unwrap_or(self.radios.initial_course)
         };
-        let selected = panel.and_then(|p| p.course).unwrap_or(automatic);
+        let selected = selected.unwrap_or(automatic);
         needle.course_deg = selected;
-        let axis = if vor { selected } else { st.course };
+        let axis = if vor {
+            selected
+        } else {
+            st.course.expect("validated beam")
+        };
         let course = axis + st.mag_var;
         let (s, c) = course.to_radians().sin_cos();
         let cross = (self.pos.x - antenna.x) * c + (self.pos.z - antenna.z) * s;
@@ -215,6 +360,10 @@ impl Flight {
         needle.displacement_nm = if bc { -cross } else { cross };
         if vor {
             needle.scale = 10.;
+            if range > st.vor_range() {
+                needle.flag = Some("Outside VOR coverage");
+                return needle;
+            }
             if range < 0.05 {
                 needle.flag = Some("Over station");
                 return needle;

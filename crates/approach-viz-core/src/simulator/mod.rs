@@ -5,6 +5,7 @@ pub use autopilot::{Action, Panel, Unit};
 mod lesson;
 mod navigation;
 mod phraseology;
+mod radios;
 use navigation::{Needle, Receiver};
 const ALTIMETER: f64 = 29.92;
 use aircraft::AIRCRAFT;
@@ -147,6 +148,9 @@ pub struct Guidance<'a> {
 )]
 pub struct Snapshot<'a> {
     pub needle: Option<Needle>,
+    pub radios: &'a radios::Stack,
+    pub nav2: Option<Needle>,
+    pub idents: [Option<navigation::Ident<'a>>; 2],
     pub altimeter: f64,
     pub station: Option<&'a str>,
     pub profile_valid: bool,
@@ -155,6 +159,7 @@ pub struct Snapshot<'a> {
     pub missed: bool,
     pub gs_error: Option<&'a str>,
     pub deviation_ft: Option<f64>,
+    pub briefing: Option<&'a str>,
     pub transmission: Option<&'a Transmission>,
     pub message_id: usize,
     pub bank_deg: f64,
@@ -262,6 +267,7 @@ impl Procedure {
 
 pub struct Flight {
     receiver: Receiver,
+    radios: radios::Radios,
     panel: Option<Panel>,
     cursor: usize,
     waiting_toga: bool,
@@ -275,6 +281,7 @@ pub struct Flight {
     track: f64,
     route: Route,
     ref_lat: f64,
+    ref_lon: f64,
     mag_var: f64,
     pos: Position,
     heading: f64,
@@ -334,6 +341,20 @@ impl Flight {
         controls.validate(altitude)?;
         let mut flight = Self {
             receiver: Receiver::new(procedure)?,
+            radios: radios::Radios::new(
+                procedure,
+                procedure
+                    .station
+                    .as_ref()
+                    .and_then(|s| s.course)
+                    .unwrap_or_else(|| {
+                        normalize_heading(
+                            route.legs[route.map.unwrap_or(route.legs.len() - 1)].course_true
+                                - procedure.mag_var,
+                        )
+                    })
+                    .round(),
+            )?,
             panel: None,
             cursor: 1,
             waiting_toga: false,
@@ -348,6 +369,7 @@ impl Flight {
             pos: route.start,
             route,
             ref_lat: procedure.ref_lat,
+            ref_lon: procedure.ref_lon,
             mag_var: procedure.mag_var,
             heading,
             altitude,
@@ -395,7 +417,7 @@ impl Flight {
             Vertical::GS | Vertical::GP | Vertical::PROFILE
         ) {
             if controls.vertical == Vertical::PROFILE {
-                if !self.lesson.log.is_empty() {
+                if self.lesson.approach.is_some() {
                     return Err("Profile verification requires a headless route".into());
                 }
             } else if self.receiver.service.is_none()
@@ -415,7 +437,7 @@ impl Flight {
         {
             return Err("Select a vertical speed toward a different altitude".into());
         }
-        if (self.missed || !self.lesson.log.is_empty())
+        if (self.missed || self.lesson.approach.is_some())
             && controls.assigned_ft != self.controls.assigned_ft
         {
             return Err("ATC owns the assigned altitude".into());
@@ -450,25 +472,31 @@ impl Flight {
             }
             g
         });
+        let ids = [self.ident(0), self.ident(1)];
         Snapshot {
+            radios: &self.radios.stack,
+            nav2: guidance.as_ref().map(|g| self.radio_needle(g, 1)),
+            station: ids[0].as_ref().map(|id| id.name),
+            idents: ids,
             waiting_toga: self.waiting_toga,
             missed: self.missed,
             altimeter: ALTIMETER,
             needle: guidance.as_ref().map(|g| self.needle(g)),
-            station: self
-                .receiver
-                .station
-                .as_ref()
-                .map(|(st, _)| st.ident.as_str()),
+
             profile_valid: self.route.glide_error.is_none(),
-            service: self.receiver.service,
-            gs_error: if self.receiver.service.is_none() || self.missed || self.waiting_toga {
+            service: self.selected_service(),
+            gs_error: if self.selected_service().is_none()
+                || self.missed
+                || self.waiting_toga
+                || self.panel.is_some_and(|p| p.source != self.receiver.source)
+            {
                 None
             } else {
                 self.route.glide_error.as_deref()
             },
             deviation_ft: self.deviation(),
-            transmission: self.lesson.log.last(),
+            transmission: self.received(),
+            briefing: self.lesson.briefing.as_deref(),
             message_id: self.lesson.log.len().saturating_sub(1),
             bank_deg: self.bank,
             track_deg: self.track,
@@ -507,7 +535,17 @@ impl Flight {
         }
         let lookahead = match c.lateral {
             Lateral::ROL | Lateral::TRK | Lateral::LVL => unreachable!(),
-            Lateral::HDG => return c.heading_deg,
+            Lateral::HDG => {
+                return self
+                    .panel
+                    .and_then(|p| {
+                        p.dg_target(
+                            c,
+                            self.needle(&leg.guidance(self.pos, self.mag_var, self.cursor)),
+                        )
+                    })
+                    .unwrap_or(c.heading_deg);
+            }
             Lateral::NAV => 0.9,
             Lateral::LOC => 0.5,
         };
@@ -525,7 +563,9 @@ impl Flight {
             } else {
                 1.
             };
-            n.steering_course
+            self.panel
+                .and_then(|p| p.dg_target(c, n))
+                .unwrap_or(n.steering_course)
                 - (sense * n.displacement_nm)
                     .atan2(lookahead)
                     .to_degrees()
@@ -707,6 +747,9 @@ impl Flight {
                 ));
             }
         }
+        if Some(index) == self.route.map {
+            self.finish_handoff();
+        }
         self.passed.push(fix);
         self.cursor = 1;
         let Some(next) = self.active() else { return };
@@ -722,7 +765,7 @@ impl Flight {
             self.controls.lateral = Lateral::HDG;
             self.controls.heading_deg = self.heading;
             self.sync_missed();
-            if !self.lesson.log.is_empty() {
+            if self.lesson.approach.is_some() {
                 // One clearance and readback, even if a short leg sequences
                 // before the acknowledgement deadline.
                 let steps = self.route.legs[index + 1..]
@@ -778,7 +821,7 @@ impl Flight {
         }
         let g = leg.guidance(self.pos, self.mag_var, self.cursor);
         let needle = self.needle(&g);
-        let lesson = !self.lesson.log.is_empty();
+        let lesson = self.lesson.approach.is_some();
         // A heading pilot may monitor the radio while flying a GPS feeder.
         // The clearance is for the feeder until the final course join.
         let feeder = self.passed.len() < self.route.final_start;

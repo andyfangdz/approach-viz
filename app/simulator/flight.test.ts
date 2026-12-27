@@ -30,6 +30,11 @@ function procedure(): Start {
   const approach = parsed.approaches.get('KTEB')?.find((a) => a.procedureId === 'R06-Y');
   assert.ok(airport && approach);
   return {
+    radioData: {
+      stations: [],
+      channels: [{ use: 'APCH/P', name: 'NEWARK', khz: 127600, sector: '' }],
+      runway: '06'
+    },
     approachType: 'RNAV',
     procedureId: 'R06-Y',
     minima: ['LPV', 'LNAV'],
@@ -232,7 +237,7 @@ test('ATC deadlines, independent readbacks, vector compliance and recorded paths
   try {
     flight.acknowledge(0);
     const turn: Instruments = flight.snapshot();
-    assert.match(turn.transmission?.message ?? '', /turn right heading zero eight zero/);
+    assert.match(turn.transmission?.spoken ?? '', /turn right heading zero eight zero/);
     assert.equal(turn.controls.headingDeg, 60);
     flight.apply({ ...turn.controls, headingDeg: 80 });
     for (let i = 0; i < 500; i++) flight.step();
@@ -704,5 +709,143 @@ test('missing radio metadata cannot arm a synthetic localizer', () => {
     assert.throws(() => f.install('Kap140', 'ILS'), /station data/);
   } finally {
     f.free();
+  }
+});
+
+test('radio control events cross the worker WASM boundary without mixing the two OBS cards', () => {
+  const data = ktebIls();
+  const teb = parseCIFP(
+    'SUSAD        TEB   K6010840VDTW N40505541W074034405    N40505541W074034405W0110000080     NARTETERBORO                     259062407'
+  ).stations;
+  const flight = new ProcedureFlight(
+    { ...data, radioData: { ...data.radioData, stations: teb } },
+    2000,
+    70
+  );
+  const read = (): Instruments => flight.snapshot();
+  try {
+    flight.install('Kap140', 'ILS');
+    const s = read();
+    assert.equal(s.radios.units[0].nav.active, 111750);
+    assert.equal(s.radios.units[1].nav.active, 108400);
+    assert.equal(s.transmission?.khz, 127600);
+    assert.equal(s.transmission?.late, false);
+    assert.match(
+      s.transmission!.text,
+      /altimeter 29.92, 2 miles from VINGS, turn right heading 080/
+    );
+    assert.match(s.transmission!.spoken, /altimeter two niner niner two, two miles from VINGS/);
+    assert.equal(s.idents[1]?.morse, '- . -...');
+    flight.control({ Dg: true });
+    flight.control({ TurnHeading: 20 });
+    flight.control('APR');
+    assert.equal(read().panel?.resetTicks, 50);
+    flight.control({ Radio: [1, { Obs: 180 }] });
+    assert.equal(read().nav2?.from, true);
+    assert.equal(read().needle?.courseDeg, 60.2);
+    flight.control({ Radio: [0, { Obs: 5 }] });
+    assert.equal(read().needle?.courseDeg, 65.2);
+    flight.control({ Radio: [1, 'Ident'] });
+    flight.control({ Radio: [1, { Volume: ['Nav', 2] }] });
+    assert.equal(read().radios.units[1].ident, true);
+    assert.equal(read().radios.units[1].nav.volume, 8);
+    flight.control({ Radio: [1, { Tune: ['Com', 119500] }] });
+    flight.control({ Radio: [1, { Outer: ['Com', 1] }] });
+    flight.control({ Radio: [1, 'Fine'] });
+    flight.control({ Radio: [1, { Inner: ['Com', 1] }] });
+    flight.control({ Radio: [1, { Swap: 'Com' }] });
+    flight.control({ Radio: [1, 'Mic'] });
+    assert.equal(read().radios.units[1].com.active, 120525);
+    flight.acknowledge(0);
+    assert.match(read().findings.at(-1)!.message, /wrong frequency/);
+    flight.control({ Radio: [0, { Swap: 'Nav' }] });
+    assert.ok(read().needle?.flag);
+    assert.equal(read().panel?.glide, undefined);
+    assert.equal(read().panel?.armed, undefined);
+    flight.control('ToggleSource');
+    assert.equal(read().needle?.phase, 'TERM');
+    assert.equal(read().panel?.source, 'GPS');
+    assert.throws(() => flight.control({ Radio: [1, { Tune: ['Nav', 111725] }] }), /Invalid Nav/);
+  } finally {
+    flight.free();
+  }
+});
+
+test('GPS GP capability and lateral scaling return after switching NAV 1 back from a radio', () => {
+  const data = ktebIls();
+  const gps = procedure();
+  const flight = new ProcedureFlight(
+    {
+      ...gps,
+      missedLegs: parseCIFP(
+        readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
+      ).approaches.get('KTEB')![0].missedLegs,
+      tchFt: 53,
+      radioData: { ...gps.radioData, stations: [data.station] }
+    },
+    2000,
+    70
+  );
+  try {
+    flight.install('Gfc500', 'RNAV');
+    const start: Instruments = flight.snapshot();
+    assert.equal(start.panel?.glide, 'GP');
+    flight.control({ Radio: [0, { Tune: ['Nav', 111750] }] });
+    flight.control({ Radio: [0, { Swap: 'Nav' }] });
+    flight.control('ToggleSource');
+    const radio: Instruments = flight.snapshot();
+    assert.equal(radio.panel?.source, 'LOC');
+    assert.equal(radio.panel?.glide, 'GS');
+    flight.control('ToggleSource');
+    const gpsAgain: Instruments = flight.snapshot();
+    assert.equal(gpsAgain.panel?.glide, 'GP');
+    assert.deepEqual(gpsAgain.needle, start.needle);
+  } finally {
+    flight.free();
+  }
+});
+
+test('worker DG vectors and the approach to tower frequency change on KTEB I06-Z', () => {
+  const input = ktebIls();
+  const flight = new ProcedureFlight(
+    {
+      ...input,
+      radioData: {
+        ...input.radioData,
+        channels: [
+          ...input.radioData!.channels,
+          { use: 'LCL/P', name: 'TETERBORO', khz: 119500, sector: '' }
+        ]
+      }
+    },
+    2000,
+    70
+  );
+  try {
+    flight.install('Kap140', 'ILS');
+    flight.control({ Dg: true });
+    flight.acknowledge(0);
+    flight.control({ Heading: 80 });
+    for (let i = 0; i < 100; i++) flight.step();
+    flight.control('HDG');
+    flight.control('APR');
+    flight.control({ Heading: 60 });
+    for (let i = 0; i < 5000 && flight.snapshot().messageId === 0; i++) flight.step();
+    const transfer: Instruments = flight.snapshot();
+    assert.equal(transfer.panel?.coupled, 'APR');
+    assert.equal(transfer.transmission?.text, 'N172SP, contact Teterboro Tower 119.5.');
+    assert.equal(
+      transfer.transmission?.checkIn?.text,
+      'Teterboro Tower, N172SP, ILS Z runway 6 approach, final.'
+    );
+    flight.acknowledge(transfer.messageId);
+    flight.control({ Radio: [0, { Swap: 'Com' }] });
+    flight.control('CheckIn');
+    const clearance: Instruments = flight.snapshot();
+    assert.equal(clearance.transmission?.khz, 119500);
+    assert.match(clearance.transmission!.text, /runway 6, cleared to land/);
+    assert.match(clearance.transmission!.readback.spoken, /Runway six, cleared to land/);
+  } finally {
+    flight.free();
   }
 });
