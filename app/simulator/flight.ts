@@ -21,6 +21,16 @@ export interface Report {
   track: [number, number, number, number][];
   procedure: [number, number][];
   log: Transmission[];
+  missedCrossings: {
+    timeS: number;
+    index: number;
+    kind: string;
+    restriction: string;
+    assignedFt: number;
+    selectedFt: number;
+    altitudeFt: number;
+    met: boolean;
+  }[];
 }
 export interface Start {
   lesson?: boolean;

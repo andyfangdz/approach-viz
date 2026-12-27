@@ -327,3 +327,20 @@ test('regional DB identifiers resolve the named beacon even when a different JN 
   assert.ok(id);
   assert.equal(data.waypoints.get(id)?.name, 'JURLY');
 });
+
+test('missed restrictions reject unknown descriptors and keep dangling signs for flight validation', () => {
+  const records = fixtureContent
+    .split('\n')
+    .filter((line) => line.includes('KTEBK6FR06-Y R'))
+    .join('\n');
+  for (const field of ['X 02000', '- 0200001000']) {
+    assert.throws(
+      () => parseCIFP(records.replace('- 02000', field)),
+      /Ambiguous missed altitude.*KTEB R06-Y 50/
+    );
+  }
+  const legs = parseCIFP(records.replace('- 02000', '+      ')).approaches.get('KTEB')?.[0]
+    .missedLegs;
+  assert.equal(legs?.[2].altitude, undefined);
+  assert.equal(legs?.[2].altitudeConstraint, '+');
+});

@@ -664,6 +664,16 @@ pub struct ProcedureFlight(crate::simulator::Flight);
 
 #[wasm_bindgen]
 impl ProcedureFlight {
+    #[wasm_bindgen(js_name = missedClimb)]
+    pub fn missed_climb(input: JsValue) -> Result<JsValue, JsValue> {
+        let procedure: crate::simulator::Procedure =
+            serde_wasm_bindgen::from_value(input).map_err(|e| js_err("Malformed procedure", e))?;
+        let steps = procedure
+            .missed_climb()
+            .map_err(|e| js_err("Cannot fly missed climb", e))?;
+        serde_wasm_bindgen::to_value(&steps).map_err(|e| js_err("Missed climb", e))
+    }
+
     #[wasm_bindgen(constructor)]
     pub fn new(input: JsValue, altitude_ft: f64, speed_kt: f64) -> Result<Self, JsValue> {
         let procedure =

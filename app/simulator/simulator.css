@@ -94,6 +94,23 @@
 .brief p {
   color: #c3cfe3;
 }
+.sim-crossings {
+  border-collapse: collapse;
+  text-align: right;
+}
+.sim-crossings :is(th, td) {
+  padding: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.sim-crossings :first-child:is(th, td) {
+  text-align: left;
+}
+.sim-crossings [data-met='true'] {
+  color: #6fe2d5;
+}
+.sim-crossings [data-met='false'] {
+  color: #ff998b;
+}
 .radio {
   background: #1a3040;
   padding: 9px 12px;

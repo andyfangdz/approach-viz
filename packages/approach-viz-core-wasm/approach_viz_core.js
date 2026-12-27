@@ -28,6 +28,17 @@ export class ProcedureFlight {
     }
     /**
      * @param {any} input
+     * @returns {any}
+     */
+    static missedClimb(input) {
+        const ret = wasm.procedureflight_missedClimb(input);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {any} input
      * @param {number} altitude_ft
      * @param {number} speed_kt
      */

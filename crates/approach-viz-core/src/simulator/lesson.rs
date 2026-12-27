@@ -48,6 +48,7 @@ pub struct Report<'a> {
     pub track: Vec<[f64; 4]>,
     pub procedure: Vec<[f64; 2]>,
     pub log: &'a [Transmission],
+    pub missed_crossings: &'a [MissedCrossing],
 }
 
 impl Flight {
@@ -139,7 +140,8 @@ impl Flight {
             self.lesson.lateral_ticks += 1;
             self.lesson.lateral_bad += u64::from(xtk.abs() > 0.5);
         }
-        if count < 3
+        if self.missed
+            || count < 3
             || (count == 3 && (self.route.map.is_none() || self.route.glide_error.is_none()))
         {
             self.lesson.max_vertical = self.lesson.max_vertical.max(vertical_error.abs());
@@ -211,6 +213,7 @@ impl Flight {
             track,
             procedure,
             log: &l.log,
+            missed_crossings: &self.missed_crossings,
         }
     }
 }

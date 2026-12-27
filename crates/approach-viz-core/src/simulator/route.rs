@@ -102,31 +102,71 @@ impl Bounds {
         alt.clamp(self.0, self.1)
     }
 }
-fn restriction(leg: &InputLeg) -> Result<(Option<String>, Option<Bounds>), String> {
-    let name = &leg.waypoint_name;
-    let Some(alt) = leg.altitude else {
-        if leg.altitude_constraint.is_some() || leg.altitude_lower.is_some() {
-            return Err(format!("Missing altitude at {name}"));
-        }
-        return Ok((None, None));
-    };
-    if !(-1500.0..=60000.0).contains(&alt) {
-        return Err(format!("Invalid altitude at {name}"));
+
+pub(super) struct Restriction {
+    pub label: String,
+    pub bounds: Bounds,
+    pub target: f64,
+}
+
+impl Restriction {
+    pub fn met(&self, altitude: f64) -> bool {
+        (self.bounds.target(altitude) - altitude).abs() <= 100.
     }
-    let (label, bounds) = match leg.altitude_constraint.as_deref() {
-        Some("+") => (format!("≥{alt}"), Bounds(alt, f64::INFINITY)),
-        Some("-") => (format!("≤{alt}"), Bounds(f64::NEG_INFINITY, alt)),
-        Some("at") | None => (alt.to_string(), Bounds(alt, alt)),
-        Some("between") => {
-            let low = leg
-                .altitude_lower
-                .filter(|v| (-1500.0..alt).contains(v))
-                .ok_or_else(|| format!("Invalid between altitudes at {name}"))?;
-            (format!("{low}–{alt}"), Bounds(low, alt))
+}
+
+impl InputLeg {
+    pub(super) fn restriction(&self, prior: Option<f64>) -> Result<Option<Restriction>, String> {
+        let name = &self.waypoint_name;
+        let Some(alt) = self.altitude else {
+            if self.altitude_constraint.is_some() || self.altitude_lower.is_some() {
+                return Err(format!("Missing altitude at {name}"));
+            }
+            return Ok(None);
+        };
+        if !(-1500.0..=60000.0).contains(&alt) {
+            return Err(format!("Invalid altitude at {name}"));
         }
-        Some(other) => return Err(format!("Unsupported altitude constraint {other} at {name}")),
-    };
-    Ok((Some(format!("{label} ft")), Some(bounds)))
+        let missed = self.is_missed_approach && !self.is_map;
+        if (self.altitude_lower.is_some() && self.altitude_constraint.as_deref() != Some("between"))
+            || (missed && self.altitude_constraint.is_none())
+        {
+            return Err(format!(
+                "Ambiguous altitude at {name} (sequence {})",
+                self.sequence
+            ));
+        }
+        let (label, bounds) = match self.altitude_constraint.as_deref() {
+            Some("+") => (format!("≥{alt}"), Bounds(alt, f64::INFINITY)),
+            Some("-") => (format!("≤{alt}"), Bounds(f64::NEG_INFINITY, alt)),
+            Some("at") | None => (alt.to_string(), Bounds(alt, alt)),
+            Some("between") => {
+                let low = self
+                    .altitude_lower
+                    .filter(|v| (-1500.0..alt).contains(v))
+                    .ok_or_else(|| format!("Invalid between altitudes at {name}"))?;
+                (format!("{low}–{alt}"), Bounds(low, alt))
+            }
+            Some(other) => {
+                return Err(format!("Unsupported altitude constraint {other} at {name}"));
+            }
+        };
+        // In a climb aim for the published ceiling (including B windows), or
+        // the floor for a minimum. A lower subsequent minimum never orders a descent.
+        let target = if missed && bounds.1.is_infinite() {
+            prior.map_or(alt, |p| p.max(alt))
+        } else {
+            alt
+        };
+        if missed && prior.is_some_and(|p| p > target) {
+            return Err(format!("Descending missed restriction at {name}"));
+        }
+        Ok(Some(Restriction {
+            label: format!("{label} ft"),
+            bounds,
+            target,
+        }))
+    }
 }
 
 pub(super) struct Leg {
@@ -134,12 +174,10 @@ pub(super) struct Leg {
     pub kind: String,
     pub end: Position,
     pub course_true: f64,
-    pub restriction: Option<String>,
-    pub bounds: Option<Bounds>,
+    pub restriction: Option<Restriction>,
     pub path: Vec<Position>,
     pub length: f64,
     pub remaining: Vec<f64>,
-    pub altitude: Option<f64>,
     pub direction: Option<String>,
     pub profile: Option<(f64, f64)>,
     pub hold: bool,
@@ -162,6 +200,17 @@ fn direction<'a>(value: Option<&'a str>, leg: &InputLeg) -> Result<&'a str, Stri
 }
 
 impl Procedure {
+    pub(super) fn missed_segment(&self) -> Result<&[InputLeg], String> {
+        let m = self.missed_legs.as_deref().ok_or("Missing missed legs")?;
+        if !m.first().is_some_and(|l| l.is_map) || m.iter().skip(1).any(|l| l.is_map) {
+            return Err("Missing or ambiguous MAP".into());
+        }
+        if self.fly_missed && m.len() < 2 {
+            return Err("Missing missed legs".into());
+        }
+        Ok(m)
+    }
+
     pub(super) fn route(&self, speed: f64) -> Result<Route, String> {
         if !valid_coordinates(self.ref_lat, self.ref_lon) || self.ref_lat.abs() == 90. {
             return Err("Invalid airport coordinates".into());
@@ -187,16 +236,9 @@ impl Procedure {
             segments.push((false, t.as_slice()));
         }
         segments.push((false, self.final_legs.as_slice()));
-        if let Some(m) = &self.missed_legs {
-            if !m.first().is_some_and(|l| l.is_map) || m.iter().skip(1).any(|l| l.is_map) {
-                return Err("Missing or ambiguous MAP".into());
-            }
-            if self.fly_missed && m.len() < 2 {
-                return Err("Missing missed legs".into());
-            }
+        if self.missed_legs.is_some() || self.fly_missed {
+            let m = self.missed_segment()?;
             segments.push((true, if self.fly_missed { m } else { &m[..1] }));
-        } else if self.fly_missed {
-            return Err("Missing missed legs".into());
         }
         let mut start = None;
         let mut previous_id = "";
@@ -205,6 +247,7 @@ impl Procedure {
         let mut map = None;
         let mut faf = None;
         for (missed, segment) in segments {
+            let mut prior_altitude = None;
             if segment.is_empty() {
                 return Err("Missing procedure legs".into());
             }
@@ -245,7 +288,7 @@ impl Procedure {
                 {
                     return Err(format!("Invalid course or distance at {name}"));
                 }
-                let (restriction, bounds) = restriction(leg)?;
+                let restriction = leg.restriction(prior_altitude)?;
                 if leg.is_final_approach_fix && !missed {
                     faf = Some((legs.len() + usize::from(kind != "IF"), leg));
                 }
@@ -290,16 +333,10 @@ impl Procedure {
                     if kind == "FA" && previous_id != leg.waypoint_id {
                         return Err(format!("Discontinuous FA at {name}"));
                     }
-                    let alt = leg.altitude.ok_or("Missing climb altitude")?;
-                    let prior = legs
-                        .iter()
-                        .rev()
-                        .find_map(|l| l.altitude)
-                        .ok_or("Missing climb start altitude")?;
-                    if alt <= prior {
-                        return Err("Nonascending climb leg".into());
-                    }
-                    // Nominal calm-wind reference. Actual sequencing depends only on measured altitude.
+                    let alt = restriction.as_ref().ok_or("Missing climb altitude")?.target;
+                    let prior = prior_altitude.ok_or("Missing climb start altitude")?;
+                    // A minimum already met at the MAP has zero nominal
+                    // distance. Keep the leg for measured capture and grading.
                     from.offset(course()?, (alt - prior) * speed / (60. * CLIMB_FPM))
                 } else {
                     position(&leg.waypoint_id)?
@@ -314,9 +351,10 @@ impl Procedure {
                         .ok_or_else(|| format!("Missing hold course at {name}"))?;
                     let heading = magnetic_to_true_heading(heading, self.mag_var);
                     let turn = direction(leg.hold_turn_direction.as_deref(), leg)?;
-                    let alt = leg
-                        .altitude
-                        .ok_or_else(|| format!("Missing hold altitude at {name}"))?;
+                    let alt = restriction
+                        .as_ref()
+                        .ok_or_else(|| format!("Missing hold altitude at {name}"))?
+                        .target;
                     if [leg.hold_distance, leg.hold_time]
                         .into_iter()
                         .flatten()
@@ -382,23 +420,24 @@ impl Procedure {
                 if leg.is_map {
                     map = Some(legs.len());
                 }
+                if let Some(r) = &restriction {
+                    prior_altitude = Some(r.target);
+                }
                 legs.push(Leg {
                     kind: kind.into(),
                     fix: if intercept {
                         format!("Intercept {}", segment[i + 1].waypoint_name)
                     } else if climb {
-                        format!("Climb to {} ft", leg.altitude.unwrap())
+                        "Climb".into()
                     } else {
                         name.clone()
                     },
                     end,
                     course_true,
                     restriction,
-                    bounds,
                     path,
                     length,
                     remaining,
-                    altitude: leg.altitude,
                     direction: leg.turn_direction.clone(),
                     profile: None,
                     hold,
@@ -474,7 +513,7 @@ impl Route {
             let next = if i + 1 == at {
                 faf_alt
             } else {
-                leg.altitude.unwrap_or(prior)
+                leg.restriction.as_ref().map_or(prior, |r| r.target)
             };
             leg.profile = Some((prior, next));
             prior = next;

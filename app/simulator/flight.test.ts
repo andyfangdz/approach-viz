@@ -6,7 +6,7 @@ import {
   initSync,
   ProcedureFlight
 } from '../../packages/approach-viz-core-wasm/approach_viz_core.js';
-import { Playback, type Start, type Update, type Instruments } from './flight';
+import { Playback, type Start, type Update, type Instruments, type Report } from './flight';
 import { Session } from './session';
 import { plateProjection } from './projection';
 import { latLonToLocal } from '../scene/approach-path/coordinates';
@@ -297,4 +297,88 @@ test('plate overlays invert a skewed plan viewport and reject singular georefere
       ),
     /Degenerate/
   );
+});
+
+test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', () => {
+  const raw = readFileSync(
+    new URL('./__fixtures__/kteb-i06-z-261224.txt', import.meta.url),
+    'utf8'
+  );
+  const approach = parseCIFP(raw)
+    .approaches.get('KTEB')
+    ?.find((a) => a.procedureId === 'I06-Z');
+  assert.ok(approach);
+  const { finalLegs, missedLegs } = approach;
+  assert.deepEqual(
+    missedLegs
+      .slice(1)
+      .map((l) => [l.pathTerminator, l.waypointName, l.altitudeConstraint, l.altitude]),
+    [
+      ['CA', '', '+', 1000],
+      ['DF', 'TEBLE', '-', 2000],
+      ['TF', 'UBUCK', '+', 3000],
+      ['HM', 'UBUCK', '+', 3000]
+    ]
+  );
+  // Same airport, fixes and runway as the R06-Y fixture for this cycle.
+  const input = { ...procedure(), finalLegs, missedLegs, flyMissed: true, lesson: true, tchFt: 53 };
+  for (const bust of [false, true]) {
+    const flight = new ProcedureFlight(input, 2000, 110);
+    try {
+      const initial = flight.snapshot().controls;
+      flight.acknowledge(0);
+      for (let i = 0; i < 250; i++) flight.step();
+      flight.acknowledge(1);
+      flight.apply({ ...initial, headingDeg: 80 });
+      for (let i = 0; i < 250; i++) flight.step();
+      flight.acknowledge(2);
+      flight.apply({ ...initial, lateral: 'LOC', vertical: 'GS' });
+      const targets = new Map();
+      for (let i = 0; i < 30000 && !flight.step(); i++) {
+        if (i % 10 !== 0) continue;
+        const state: Instruments = flight.snapshot();
+        if (state.waitingToga) {
+          assert.match(
+            state.transmission?.message ?? '',
+            /1000 ft.*TEBLE ≤2000 ft.*UBUCK ≥3000 ft/
+          );
+          flight.acknowledge(state.messageId);
+          flight.toga();
+        }
+        const kind = state.guidance?.kind;
+        if (!state.missed || !kind || targets.has(kind)) continue;
+        targets.set(kind, [state.controls.assignedFt, state.controls.altitudeFt]);
+        if (kind === 'DF' && bust) flight.apply({ ...state.controls, altitudeFt: 2200 });
+      }
+      assert.deepEqual(
+        [...targets],
+        [
+          ['CA', [1000, 1000]],
+          ['DF', [2000, 2000]],
+          ['TF', [3000, 3000]],
+          ['HM', [3000, 3000]]
+        ]
+      );
+      const report: Report = flight.report();
+      assert.ok(report.complete);
+      assert.deepEqual(
+        report.missedCrossings.map((c) => [c.kind, c.restriction, c.altitudeFt, c.met]),
+        [
+          ['CA', '≥1000 ft', 1000, true],
+          ['DF', '≤2000 ft', bust ? 2200 : 2000, !bust],
+          ['TF', '≥3000 ft', 3000, true],
+          ['HM', '≥3000 ft', 3000, true]
+        ]
+      );
+      assert.equal(report.altitude, bust ? 8 : 10);
+      const end: Instruments = flight.snapshot();
+      assert.equal(
+        end.findings.some((f) => f.fix === 'TEBLE' && f.message.includes('required ≤2000 ft')),
+        bust
+      );
+      if (!bust) assert.equal(report.score, 100);
+    } finally {
+      flight.free();
+    }
+  }
 });

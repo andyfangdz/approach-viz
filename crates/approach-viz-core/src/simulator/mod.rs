@@ -131,12 +131,81 @@ impl Debounce {
     }
 }
 
+#[derive(Debug, PartialEq)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct MissedCrossing {
+    pub time_s: f64,
+    pub index: usize,
+    pub kind: String,
+    pub restriction: String,
+    pub assigned_ft: f64,
+    pub selected_ft: f64,
+    pub altitude_ft: f64,
+    pub met: bool,
+}
+
+// Same fixed-step capture for the autopilot, the independent assigned
+// altitude reference, and the vertical-only check of unsupported routes.
+fn climb_tick(altitude: f64, target: f64) -> f64 {
+    let step = route::CLIMB_FPM * DT / 60.;
+    if (target - altitude).abs() <= step {
+        target
+    } else {
+        altitude + (target - altitude).signum() * step
+    }
+}
+
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct ClimbStep {
+    pub sequence: i32,
+    pub altitude_ft: f64,
+    pub time_s: f64,
+    pub met: bool,
+}
+
+impl Procedure {
+    /// Time to reach each target from the sourced MAP altitude, without
+    /// assuming any lateral distance, intercept, waypoint or hold.
+    pub fn missed_climb(&self) -> Result<Vec<ClimbStep>, String> {
+        let (map, legs) = self.missed_segment()?.split_first().unwrap();
+        let mut altitude = map.restriction(None)?.ok_or("Missing MAP altitude")?.target;
+        let mut ticks = 0;
+        let mut steps = Vec::new();
+        for leg in legs {
+            let Some(r) = leg.restriction(Some(altitude))? else {
+                continue;
+            };
+            while altitude != r.target {
+                altitude = climb_tick(altitude, r.target);
+                ticks += 1;
+            }
+            steps.push(ClimbStep {
+                sequence: leg.sequence,
+                altitude_ft: altitude,
+                time_s: ticks as f64 * DT,
+                met: r.met(altitude),
+            });
+        }
+        Ok(steps)
+    }
+}
+
 pub struct Flight {
     cursor: usize,
     waiting_toga: bool,
     missed: bool,
     turn: Option<String>,
     restriction_misses: u32,
+    missed_crossings: Vec<MissedCrossing>,
+    climb_reference: f64,
     lesson: Lesson,
     bank: f64,
     track: f64,
@@ -171,7 +240,7 @@ impl Leg {
         Guidance {
             fix: &self.fix,
             kind: &self.kind,
-            restriction: self.restriction.as_deref(),
+            restriction: self.restriction.as_ref().map(|r| r.label.as_str()),
             course_deg: normalize_heading(course - variation),
             distance_nm,
             xtk_nm: (pos.x - point.x) * cos + (pos.z - point.z) * sin,
@@ -205,6 +274,8 @@ impl Flight {
             missed: false,
             turn: None,
             restriction_misses: 0,
+            missed_crossings: Vec::new(),
+            climb_reference: altitude,
             lesson: Lesson::default(),
             bank: 0.,
             track: heading + procedure.mag_var,
@@ -245,7 +316,9 @@ impl Flight {
         {
             return Err("Select a vertical speed toward a different altitude".into());
         }
-        if !self.lesson.log.is_empty() && controls.assigned_ft != self.controls.assigned_ft {
+        if (self.missed || !self.lesson.log.is_empty())
+            && controls.assigned_ft != self.controls.assigned_ft
+        {
             return Err("ATC owns the assigned altitude".into());
         }
         if controls.assigned_ft != self.controls.assigned_ft {
@@ -378,9 +451,17 @@ impl Flight {
             self.altitude += self.vs * DT / 60.;
             return;
         }
+        if self.missed && c.vertical == Vertical::ALT {
+            self.altitude = climb_tick(self.altitude, c.altitude_ft);
+            self.vs = if self.altitude == c.altitude_ft {
+                0.
+            } else {
+                (c.altitude_ft - self.altitude).signum() * route::CLIMB_FPM
+            };
+            return;
+        }
         let delta = c.altitude_ft - self.altitude;
         self.vs = match c.vertical {
-            Vertical::ALT if self.missed => delta.signum() * route::CLIMB_FPM,
             Vertical::ALT => (delta * 6.).clamp(-1200., 1200.),
             Vertical::VS => c.vs_fpm,
             Vertical::GS => unreachable!(),
@@ -407,7 +488,7 @@ impl Flight {
         let remaining = &self.route.legs[self.passed.len()..];
         remaining
             .iter()
-            .find_map(|l| l.altitude)
+            .find_map(|l| l.restriction.as_ref().map(|r| r.target))
             .expect("terminating hold altitude")
     }
 
@@ -429,6 +510,7 @@ impl Flight {
         }
         self.waiting_toga = false;
         self.missed = true;
+        self.climb_reference = self.altitude;
         self.select_climb();
         Ok(())
     }
@@ -437,15 +519,27 @@ impl Flight {
         let index = self.passed.len();
         let leg = &self.route.legs[index];
         let fix = leg.fix.clone();
-        if let Some(bounds) = leg.bounds
-            && (bounds.target(self.altitude) - self.altitude).abs() > 100.
-        {
-            self.restriction_misses += 1;
-            self.record(format!(
-                "Crossed at {:.0} ft, required {}",
-                self.altitude,
-                leg.restriction.as_deref().unwrap()
-            ));
+        if let Some(r) = &leg.restriction {
+            let met = r.met(self.altitude);
+            if self.missed {
+                self.missed_crossings.push(MissedCrossing {
+                    time_s: self.ticks as f64 * DT,
+                    index,
+                    kind: leg.kind.clone(),
+                    restriction: r.label.clone(),
+                    assigned_ft: self.controls.assigned_ft,
+                    selected_ft: self.controls.altitude_ft,
+                    altitude_ft: self.altitude,
+                    met,
+                });
+            }
+            if !met {
+                self.restriction_misses += 1;
+                self.record(format!(
+                    "Crossed at {:.0} ft, required {}",
+                    self.altitude, r.label
+                ));
+            }
         }
         self.passed.push(fix);
         self.cursor = 1;
@@ -462,10 +556,17 @@ impl Flight {
             self.controls.lateral = Lateral::HDG;
             self.controls.heading_deg = self.heading;
             if !self.lesson.log.is_empty() {
-                self.transmit(format!(
-                    "Go missed. Select TOGA, climb to {:.0} ft, follow published missed and hold.",
-                    self.climb_target()
-                ));
+                // One clearance and readback, even if a short leg sequences
+                // before the acknowledgement deadline.
+                let steps = self.route.legs[index + 1..]
+                    .iter()
+                    .filter_map(|leg| {
+                        let r = leg.restriction.as_ref()?;
+                        let action = if leg.hold { "Hold at " } else { "" };
+                        Some(format!("{action}{} {}", leg.fix, r.label))
+                    })
+                    .collect::<Vec<_>>();
+                self.transmit(format!("Go missed. Select TOGA. {}.", steps.join(" → ")));
             }
         } else if self.missed {
             self.select_climb();
@@ -500,7 +601,12 @@ impl Flight {
         let approach = (self.lesson.log.len() >= 3 || self.lesson.log.is_empty())
             && !self.missed
             && !self.waiting_toga;
-        let reference = if approach {
+        // Grade the nominal climb, independently of the pilot's selected bug.
+        // Comparing to the destination altitude would penalize every normal climb.
+        let reference = if self.missed {
+            self.climb_reference = climb_tick(self.climb_reference, assigned);
+            Some(self.climb_reference)
+        } else if approach {
             leg.reference(g.distance_nm)
         } else {
             None
@@ -513,7 +619,7 @@ impl Flight {
             (side(leg.path[0]) * side(self.pos) <= 0. || side(self.pos).abs() < 0.05)
                 && (next.end.x - self.pos.x) * s - (next.end.z - self.pos.z) * c > 0.
         } else if matches!(leg.kind.as_str(), "CA" | "VA" | "FA") {
-            self.altitude >= leg.altitude.unwrap() - 0.5
+            self.altitude >= leg.restriction.as_ref().unwrap().target - 0.5
         } else if self.route.map == Some(self.passed.len()) {
             // Normal fix anticipation must never release TOGA before passing the MAP.
             g.distance_nm == 0. && self.pos.distance(leg.end) <= 0.1
@@ -522,10 +628,11 @@ impl Flight {
             self.cursor + 1 == leg.path.len() && self.pos.distance(leg.end) <= radius
         };
         let monitoring = !self.waiting_toga
-            && !self.missed
             && !(approach && self.route.glide_error.is_some() && self.route.map.is_some());
         if self.wrong_bug.triggered(
-            monitoring && reference.is_none() && (self.controls.altitude_ft - assigned).abs() > 1.,
+            monitoring
+                && (self.missed || reference.is_none())
+                && (self.controls.altitude_ft - assigned).abs() > 1.,
         ) {
             self.record(format!(
                 "ALT bug {:.0} ft differs from assigned {assigned:.0} ft",
@@ -555,8 +662,8 @@ impl Flight {
         if captured && !self.waiting_toga {
             if self.active().is_some_and(|leg| {
                 leg.kind == "HA"
-                    && leg.bounds.is_some_and(|bounds| {
-                        (bounds.target(self.altitude) - self.altitude).abs() > 1.
+                    && leg.restriction.as_ref().is_some_and(|r| {
+                        (r.bounds.target(self.altitude) - self.altitude).abs() > 1.
                     })
             }) {
                 self.cursor = 1;

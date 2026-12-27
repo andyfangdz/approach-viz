@@ -600,6 +600,9 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
 
   // Second pass: collect approach procedures.
   const legIndex = new Map<string, ApproachLeg>();
+  // The MAP split is known only after sorting. Final-only descriptors (e.g. H
+  // with a glide-slope intercept) must never turn into exact missed crossings.
+  const ambiguousMissedAltitude = new WeakSet<ApproachLeg>();
 
   for (const rawLine of lines) {
     const parsed = parseLine(rawLine);
@@ -700,7 +703,13 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       altitudeLower,
       isMap,
       verticalAngleDeg: Number(angle) < 0 ? -Number(angle) / 100 : undefined,
-      altitudeConstraint: altitude?.constraint,
+      // Keep a sign with missing digits (e.g. KMHV R30 MEDGE) so the
+      // simulator rejects the malformed crossing instead of skipping it.
+      altitudeConstraint:
+        altitude?.constraint ??
+        (record.altitudeDescription === '+' || record.altitudeDescription === '-'
+          ? record.altitudeDescription
+          : undefined),
       course,
       distance,
       holdCourse,
@@ -716,6 +725,12 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       isMissedApproach
     };
 
+    if (
+      !['', '+', '-', 'B'].includes(record.altitudeDescription) ||
+      (record.altitudeDescription !== 'B' && trimmedField(line, FIELD.approachAltitude2))
+    ) {
+      ambiguousMissedAltitude.add(leg);
+    }
     const approach = getOrCreateApproach(data, airportId, procedureId);
     pushApproachLeg(approach, transitionId, leg);
     legIndex.set(legKey, leg);
@@ -731,6 +746,13 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       const missedStartIndex = coreLegs.findIndex((leg) => leg.isMissedApproach);
 
       if (missedStartIndex >= 0) {
+        for (const leg of coreLegs.slice(missedStartIndex)) {
+          if (!leg.isMap && ambiguousMissedAltitude.has(leg)) {
+            throw new Error(
+              `Ambiguous missed altitude at ${approach.airportId} ${approach.procedureId} ${leg.sequence}`
+            );
+          }
+        }
         approach.finalLegs = coreLegs.slice(0, missedStartIndex).map((leg) => ({
           ...leg,
           isMissedApproach: false

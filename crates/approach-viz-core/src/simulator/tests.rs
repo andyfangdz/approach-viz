@@ -72,7 +72,10 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
     assert_eq!(route.legs.len(), 2);
     assert_eq!(route.legs[0].course_true, 0.);
     assert_eq!(route.legs[1].course_true, 3.);
-    assert_eq!(route.legs[1].restriction.as_deref(), Some("≥2000 ft"));
+    assert_eq!(
+        route.legs[1].restriction.as_ref().unwrap().label,
+        "≥2000 ft"
+    );
     p.final_legs[0] = leg(10, "A", "IF");
     assert!(p.route(110.).err().unwrap().contains("Discontinuous"));
 }
@@ -322,6 +325,7 @@ fn toga_waits_for_actual_map_passage_and_does_not_start_early() {
     map.altitude = Some(50.);
     let mut hold = leg(40, "C", "HM");
     hold.is_missed_approach = true;
+    hold.altitude_constraint = Some("+".into());
     hold.altitude = Some(2000.);
     hold.hold_course = Some(12.);
     hold.hold_turn_direction = Some("R".into());
@@ -349,4 +353,33 @@ fn course_intercept_needs_two_forward_rays() {
     assert!(from.intercept(270., fix, 0.).is_err());
     assert!(from.intercept(90., fix, 180.).is_err());
     assert!(from.intercept(0., fix, 0.).is_err());
+}
+
+#[test]
+fn missed_targets_preserve_both_bounds_and_do_not_descend_to_a_lower_minimum() {
+    let mut l = leg(40, "FIX", "TF");
+    l.is_missed_approach = true;
+    l.altitude = Some(2000.);
+    assert!(l.restriction(None).is_err());
+    for (code, low, high) in [
+        ("at", false, false),
+        ("+", false, true),
+        ("-", true, false),
+        ("between", true, false),
+    ] {
+        l.altitude_constraint = Some(code.into());
+        l.altitude_lower = (code == "between").then_some(1700.);
+        let r = l.restriction(Some(1000.)).unwrap().unwrap();
+        assert_eq!(r.target, 2000.);
+        assert_eq!(r.met(1800.), low);
+        assert_eq!(r.met(2200.), high);
+        assert_eq!(r.met(1599.), code == "-");
+        assert!(r.met(2100.));
+    }
+    l.altitude_constraint = Some("+".into());
+    assert!(l.restriction(None).is_err());
+    l.altitude_lower = None;
+    assert_eq!(l.restriction(Some(2500.)).unwrap().unwrap().target, 2500.);
+    l.altitude = None;
+    assert!(l.restriction(None).is_err());
 }

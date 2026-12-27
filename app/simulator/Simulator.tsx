@@ -275,7 +275,38 @@ export function Simulator({
                   ? '—'
                   : Math.round(report.maxVerticalFt) + ' ft'}
               </p>
-              <p>{f.passed.join(' → ') || 'No fixes passed'}</p>
+              <p>
+                {f.passed
+                  .map((fix, index) => {
+                    const step = report.missedCrossings.find((c) => c.index === index);
+                    return step ? `${step.kind} ${fix} ${step.restriction}` : fix;
+                  })
+                  .join(' → ') || 'No fixes passed'}
+              </p>
+              {report.missedCrossings.length > 0 && (
+                <table className="sim-crossings">
+                  <thead>
+                    <tr>
+                      <th>Missed approach</th>
+                      <th>Assigned</th>
+                      <th>Crossed</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.missedCrossings.map((step) => (
+                      <tr key={step.index}>
+                        <td>
+                          {step.kind} {f.passed[step.index]}
+                        </td>
+                        <td>{step.assignedFt} ft</td>
+                        <td>{Math.round(step.altitudeFt)} ft</td>
+                        <td data-met={step.met}>{step.met ? 'Met' : 'Missed'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
               <div className="sim-row">
                 <button
                   onClick={() => {
