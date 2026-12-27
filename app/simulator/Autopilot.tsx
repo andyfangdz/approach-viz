@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
+import { annunciations } from './annunciations';
 import type { Action, Controls, Panel, PanelKey, Update } from './flight';
 import type { Session } from './session';
 
@@ -43,18 +44,12 @@ function Dial({ heading, kap, send }: { heading?: boolean; kap?: boolean; send: 
           key={n}
           aria-label={name + (n < 0 ? ' decrease' : ' increase')}
           onClick={(e) => turn(n * (e.shiftKey ? 10 : 1))}
-        >
-          {n < 0 ? '−' : '+'}
-        </button>
+        />
       ))}
       {kap ? (
         <div className="ap-outer">
-          <button aria-label="Altitude decrease coarse" onClick={() => turn(-10)}>
-            −
-          </button>
-          <button aria-label="Altitude increase coarse" onClick={() => turn(10)}>
-            +
-          </button>
+          <button aria-label="Altitude decrease coarse" onClick={() => turn(-10)} />
+          <button aria-label="Altitude increase coarse" onClick={() => turn(10)} />
         </div>
       ) : (
         <button
@@ -72,12 +67,14 @@ function Key({
   send,
   caption,
   kapTrim,
+  lit,
   tip
 }: {
   action: PanelKey;
   send: Send;
   caption?: string;
   kapTrim?: boolean;
+  lit?: boolean;
   tip?: string;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -94,6 +91,7 @@ function Key({
     <button
       className={'ap-key k-' + action}
       title={tip}
+      data-lit={lit}
       onPointerDown={(e) => {
         held.current = false;
         if (action !== 'BARO' && action !== 'Up' && action !== 'Down') return;
@@ -113,85 +111,218 @@ function Key({
         if (!held.current || e.detail === 0) send(action);
       }}
     >
-      {caption ?? action}
+      <span>{caption ?? action}</span>
     </button>
   );
 }
 
-// Seven segments, clockwise from the top, with the center bar last.
-const segments = [
-  'M2 1H10',
-  'M11 2V10',
-  'M11 12V20',
-  'M2 21H10',
-  'M1 12V20',
-  'M1 2V10',
-  'M2 11H10'
-];
-const digits = [
-  'abcdef',
-  'bc',
-  'abdeg',
-  'abcdg',
-  'bcfg',
-  'acdfg',
-  'acdefg',
-  'abc',
-  'abcdefg',
-  'abcdfg'
-];
+// The glass has separate slanted mode and numeric cells. The mode mask adds
+// diagonals and a split center stem to the seven bars shared with the digits.
+const bars = new Map(
+  Object.entries({
+    a: 'M1 0H13',
+    b: 'M14 1V12',
+    c: 'M14 14V25',
+    d: 'M1 26H13',
+    e: 'M0 14V25',
+    f: 'M0 1V12',
+    g: 'M1 13H13',
+    h: 'M2 1L6 12',
+    i: 'M7 1V12',
+    j: 'M12 1L8 12',
+    k: 'M8 14L12 25',
+    l: 'M7 14V25',
+    m: 'M6 14L2 25'
+  })
+);
 
-function Readout({ value }: { value: string }) {
+function segments(mask: string) {
+  return [...mask].map((bar) => bars.get(bar)).join('');
+}
+
+const numericMask = segments('abcdefg');
+const modeMask = segments('abcdefghijklm');
+const glyphs = new Map(
+  Object.entries({
+    0: 'abcdef',
+    1: 'bc',
+    2: 'abdeg',
+    3: 'abcdg',
+    4: 'bcfg',
+    5: 'acdfg',
+    6: 'acdefg',
+    7: 'abc',
+    8: 'abcdefg',
+    9: 'abcdfg',
+    '-': 'g',
+    '+': 'gil',
+    A: 'abcefg',
+    E: 'adefg',
+    H: 'bcefg',
+    C: 'adef',
+    I: 'il',
+    L: 'def',
+    N: 'bcefhk',
+    O: 'abcdef',
+    P: 'abefg',
+    R: 'abefgk',
+    S: 'acdfg',
+    T: 'ail',
+    ' ': ''
+  }).map(([ch, mask]) => [ch, segments(mask)])
+);
+// The D and V have shaped sides, and G has a half-width crossbar.
+glyphs.set('D', 'M0 1V12M0 14V25M2 0L13 11M13 15L2 26');
+glyphs.set('V', 'M0 0L3 12M4 14L7 26L10 14M11 12L14 0');
+glyphs.set('G', segments('acdef') + 'M8 13H13');
+
+function glyph(ch: string) {
+  const path = glyphs.get(ch);
+  if (path === undefined) throw new Error(`Unknown KAP display character: ${ch}`);
+  return path;
+}
+
+function Cells({
+  value,
+  x,
+  y,
+  count = 3
+}: {
+  value: string;
+  x: number;
+  y: number;
+  count?: number;
+}) {
+  const mask = count === 5 ? numericMask : modeMask;
   return (
-    <strong aria-label={value}>
-      {[...value].map((ch, index) => {
-        const lit = digits[Number(ch)];
-        return lit ? (
-          <svg key={index} aria-hidden="true" viewBox="0 0 13 22">
-            {segments.map((d, i) => (
-              <path
-                key={d}
-                d={d}
-                stroke="currentColor"
-                strokeWidth="1.6"
-                opacity={lit.includes('abcdefg'[i]) ? 1 : 0.07}
-              />
-            ))}
-          </svg>
-        ) : (
-          ch
-        );
-      })}
-    </strong>
+    <g
+      transform={`translate(${x} ${y}) skewX(-8)`}
+      stroke="currentColor"
+      strokeWidth="2.35"
+      fill="none"
+    >
+      {[...value.padStart(count)].map((ch, i) => (
+        <g key={i} transform={`translate(${i * 25} 0)`}>
+          <path className="kap-dark" d={mask} />
+          <path d={glyph(ch)} />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Annunciator({ c, p }: Pick<FaceProps, 'c' | 'p'>) {
+  const value = p.baroTicks
+    ? p.hpa
+      ? String(Math.round(p.baro * 33.86389))
+      : p.baro.toFixed(2)
+    : p.vsTicks
+      ? (c.vsFpm > 0 ? '+' : '') + Math.round(c.vsFpm)
+      : String(Math.round(c.altitudeFt));
+  const units = p.baroTicks ? (p.hpa ? 'HPA' : 'IN HG') : p.vsTicks ? 'FPM' : 'FT';
+  const { lateral: roll, vertical: pitch } = annunciations(c, p);
+  const armed = [p.glideArmed && 'GS', p.altArmed && 'ALT'].filter(Boolean).join('');
+  const ap = p.ap || p.disconnectTicks > 0;
+  const label = [
+    roll,
+    ap && 'AP',
+    pitch,
+    p.armed && p.armed + ' ARM',
+    p.glideArmed && 'GS ARM',
+    p.altArmed && 'ALT ARM',
+    value,
+    units,
+    p.alert && 'ALERT'
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div className="kap-lcd" aria-label="KAP annunciator">
+      <svg viewBox="0 0 400 80" role="img" aria-label={label} fill="currentColor">
+        <Cells x={15} y={10} value={roll} />
+        <Cells x={15} y={48} value={p.armed ?? ''} />
+        <Cells x={141} y={10} value={pitch} />
+        {/* Both arms can coexist in the trainer. Share the lower pitch field. */}
+        <g transform={armed.length > 3 ? 'translate(59 0) scale(.58 1)' : undefined}>
+          <Cells x={141} y={48} value={armed} />
+        </g>
+        <g className={!ap ? 'kap-dark' : !p.ap ? 'ap-flash' : undefined}>
+          <rect
+            x="99"
+            y="10"
+            width="25"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          />
+          <text x="112" y="25" fontSize="15">
+            AP
+          </text>
+        </g>
+        <g fontSize="12">
+          {[88, 215].map((x, i) => (
+            <text key={x} className={(i ? armed : p.armed) ? undefined : 'kap-dark'}>
+              <tspan x={x} y="49">
+                A
+              </tspan>
+              <tspan x={x} y="62">
+                R
+              </tspan>
+              <tspan x={x} y="75">
+                M
+              </tspan>
+            </text>
+          ))}
+          {/* The simulator has no pitch trim warning or KAP yaw damper. */}
+          <g className="kap-dark">
+            <text x="112" y="58" fontSize="14">
+              YD
+            </text>
+            <path d="M100 42h24v2h-24zM100 62h24v2h-24zM230 23l5-12 5 12zM230 63l5 12 5-12z" />
+            <text x="235" y="42">
+              P
+            </text>
+            <text x="235" y="56">
+              T
+            </text>
+          </g>
+          <Cells x={271} y={10} value={value.replace('.', '')} count={5} />
+          <path
+            className={units === 'FT' && c.altitudeFt >= 1000 ? undefined : 'kap-dark'}
+            d="M309 34h3v3l-3 4h-1l1-4z"
+          />
+          <circle className={units === 'IN HG' ? undefined : 'kap-dark'} cx="335" cy="36" r="2" />
+          <text
+            x="281"
+            y="57"
+            className={!p.alert ? 'kap-dark' : p.reached ? 'ap-flash' : undefined}
+          >
+            ALERT
+          </text>
+          <text x="346" y="57" className={units === 'FPM' ? undefined : 'kap-dark'}>
+            FPM
+          </text>
+          <text x="381" y="57" className={units === 'FT' ? undefined : 'kap-dark'}>
+            FT
+          </text>
+          <text x="295" y="74" className={units === 'HPA' ? undefined : 'kap-dark'}>
+            HPA
+          </text>
+          <text x="367" y="74" className={units === 'IN HG' ? undefined : 'kap-dark'}>
+            IN HG
+          </text>
+        </g>
+      </svg>
+    </div>
   );
 }
 
 function Kap140({ c, p, send }: FaceProps) {
-  const display = p.baroTicks
-    ? p.hpa
-      ? Math.round(p.baro * 33.86389)
-      : p.baro.toFixed(2)
-    : p.vsTicks
-      ? (c.vsFpm > 0 ? '+' : '') + Math.round(c.vsFpm)
-      : Math.round(c.altitudeFt);
-  const units = p.baroTicks ? (p.hpa ? 'HPA' : 'IN HG') : p.vsTicks ? 'FPM' : 'FT';
   return (
     <div className="ap-face kap" role="group" aria-label="KAP 140">
-      <div className="kap-lcd" aria-label="KAP annunciator">
-        <div>
-          <span>{p.ap && (p.coupled ?? c.lateral)}</span>
-          <span className={!p.ap ? 'ap-flash' : ''}>{(p.ap || p.disconnectTicks > 0) && 'AP'}</span>
-          <span>{p.ap && c.vertical}</span>
-          <Readout value={String(display)} />
-        </div>
-        <div>
-          <span>{p.armed && p.armed + ' ARM'}</span>
-          <span>{p.glideArmed && 'GS ARM'}</span>
-          <span>{p.altArmed && 'ALT ARM'}</span>
-          <span className={p.reached ? 'ap-flash' : ''}>{p.alert && 'ALERT'}</span>
-          <span>{units}</span>
-        </div>
-      </div>
+      <Annunciator c={c} p={p} />
       <Key send={send} action="AP" />
       <div className="kap-modes">
         {(['HDG', 'NAV', 'APR', 'REV', 'ALT'] as const).map((action) => (
@@ -211,43 +342,40 @@ function Kap140({ c, p, send }: FaceProps) {
 
 function Gfc500({ c, p, send }: FaceProps) {
   const wheel = useWheel((n) => send(n > 0 ? 'Down' : 'Up'));
-  const ref =
-    c.vertical === 'IAS'
-      ? p.ias + ' KT'
-      : c.vertical === 'VS'
-        ? Math.round(c.vsFpm) + ' FPM'
-        : c.vertical === 'PIT'
-          ? p.pitch.toFixed(1) + '°'
-          : ['ALT', 'ALTS'].includes(c.vertical)
-            ? Math.round(p.holdFt + p.trimFt) + ' FT'
-            : '';
+  const lamps = new Set([
+    p.ap ? 'AP' : undefined,
+    p.fd ? 'FD' : undefined,
+    p.yd ? 'YD' : undefined,
+    p.armed,
+    p.vnavArmed ? 'VNAV' : undefined,
+    p.fd ? (p.coupled ?? c.lateral) : undefined,
+    p.fd ? (c.vertical === 'ALTS' ? 'ALT' : c.vertical) : undefined
+  ]);
+  const modes = annunciations(c, p);
   return (
     <>
       <div className="gfc-status" aria-label="Flight director modes">
-        <span>{p.armed && p.source}</span>
-        <b>{p.fd && (p.coupled ? p.source : c.lateral)}</b>
+        <span>{modes.lateralArmed}</span>
+        <b>{modes.lateral}</b>
         <b>
           {p.ap ? 'AP' : p.disconnectTicks ? <em className="ap-flash">AP</em> : p.fd ? 'FD' : ''}{' '}
           {p.yd && 'YD'}
         </b>
         <b className={p.captureTicks ? 'ap-capture' : ''}>
-          {p.fd && c.vertical} {p.fd && ref}
+          {modes.vertical} {modes.reference}
         </b>
-        <span>
-          {p.altArmed ? 'ALTS' : c.vertical === 'ALTS' ? 'ALT' : ''} {p.vnavArmed && 'VNAV'}{' '}
-          {p.glideArmed && p.glide}
-        </span>
+        <span>{modes.verticalArmed}</span>
       </div>
       <div className="ap-face gfc" role="group" aria-label="GFC 500">
         <div className="gfc-knob">
           HDG/TRK
           <Dial heading send={send} />
-          PUSH SYNC
+          <span>PUSH SYNC</span>
         </div>
         <div className="gfc-knob alt">
           ALT SEL
           <Dial send={send} />
-          PUSH SYNC
+          <span>PUSH SYNC</span>
         </div>
         {(
           ['APR', 'NAV', 'HDG', 'TRK', 'AP', 'LVL', 'FD', 'YD', 'IAS', 'VNAV', 'VS', 'ALT'] as const
@@ -255,6 +383,7 @@ function Gfc500({ c, p, send }: FaceProps) {
           <Key
             action={action}
             key={action}
+            lit={lamps.has(action)}
             send={send}
             tip={action === 'IAS' ? 'Flight level change (FLC) · adjust pilot power' : undefined}
           />

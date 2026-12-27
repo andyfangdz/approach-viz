@@ -5,11 +5,8 @@
 }
 .ap-title,
 .gfc-status,
-.kap-lcd > div,
 .kap-modes,
-.kap-trim,
-.ap-dial,
-.ap-outer {
+.kap-trim {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -44,217 +41,267 @@
   position: relative;
   margin: auto;
   container-type: inline-size;
-  border-radius: 1.6cqw;
-  background: linear-gradient(150deg, #393a3c, #222326 55%, #292a2c);
-  border: 1px solid #09090a;
-  box-shadow:
-    inset 0 2px 3px #ffffff54,
-    inset 0 -3px 5px #0009,
-    0 3px 6px #0006;
   font-family: Arial, sans-serif;
   user-select: none;
-  color: #fff;
+  color: #fffcf4;
+  background: url('./panel-grain.svg'), linear-gradient(115deg, #3f4043, #232326 54%, #303032);
+  box-shadow:
+    inset 0 0.22cqw 0.3cqw #fff5,
+    inset 0 -0.24cqw 0.3cqw #000b,
+    0 0 0 0.26cqw #080809,
+    0 0.55cqw 0.85cqw #0009;
 }
-.ap-face:before,
-.gfc:after {
+.ap-face::before,
+.ap-face::after {
   content: '';
   position: absolute;
-  width: 1.75%;
+  width: 1.9%;
   aspect-ratio: 1;
-  background: radial-gradient(#050608 32%, #111 45%, #535356 78%);
   border-radius: 50%;
-  left: 4%;
-  top: 48%;
-  box-shadow: 0 1px 1px #ffffff2b;
-}
-.gfc:after {
-  left: auto;
-  right: 4%;
+  background: radial-gradient(at 60% 30%, #040406 43%, #151517 65%, #777 90%);
+  box-shadow: 0 0.13cqw 0.15cqw #fff4;
 }
 .autopilot .ap-face button {
+  position: absolute;
   padding: 0;
-  font:
-    bold max(9px, 2.1cqw) Arial,
-    sans-serif;
-  border-radius: 0.6cqw;
-  border: 1px solid #070809;
-  box-shadow:
-    0 1px 2px #0008,
-    inset 0 1px 2px #fff6,
-    inset 0 -2px 2px #0006;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
   touch-action: manipulation;
 }
 .autopilot .ap-face button:hover {
-  filter: brightness(1.23);
-  outline: 1px solid #76deff;
+  filter: brightness(1.12);
 }
-.autopilot .ap-face button:active {
-  transform: translateY(1px);
-  filter: brightness(0.87);
+.ap-face button:focus-visible {
+  outline: 2px solid #7aeaff;
+  outline-offset: 2px;
 }
+.autopilot .ap-face .ap-key {
+  border-radius: 0.46cqw;
+  font:
+    bold 2cqw/1 Arial,
+    sans-serif;
+  --edge: 0 0 0 0.22cqw #121214, 0 0.1cqw 0.2cqw 0.22cqw #000d;
+  box-shadow:
+    var(--edge),
+    0.17cqw 0.38cqw 0.35cqw #000c,
+    inset 0.12cqw 0.2cqw 0.22cqw #fff6,
+    inset -0.13cqw -0.18cqw 0.22cqw #0004;
+}
+.ap-key span {
+  display: block;
+}
+.autopilot .ap-face .ap-key:active {
+  transform: translateY(0.24cqw) scale(0.97);
+  box-shadow:
+    var(--edge),
+    inset 0.14cqw 0.23cqw 0.44cqw #000a;
+  filter: brightness(0.83);
+}
+
+/* KC 140, two-axis with preselect. The painted outline runs behind the selector. */
 .kap {
-  aspect-ratio: 3.87;
+  aspect-ratio: 3.9;
   max-width: 650px;
+  border-radius: 0.72cqw;
 }
-.kap .ap-key {
-  background: linear-gradient(#fff, #b8b9b7);
-  color: #0f1112;
-  width: 7.5%;
-  height: 17%;
+.kap::before {
+  inset: 3% 0.9% 4%;
+  width: auto;
+  aspect-ratio: auto;
+  background: none;
+  box-shadow:
+    inset 0 0 0 0.31cqw #e2dfd6,
+    0 0 0.15cqw #fff6;
+  border-radius: 0.5cqw;
 }
-.kap .k-AP,
-.kap .k-ARM,
-.kap .k-BARO {
-  position: absolute;
+.kap::after {
+  top: 46%;
+  left: 5.05%;
+  width: 2.9%;
+  box-shadow:
+    0 0 0.32cqw #000,
+    inset 0.2cqw 0.2cqw 0.35cqw #0009;
+  background: radial-gradient(at 64% 61%, #ebe3d8, #aaa29b 35%, #5f6061 72%);
+}
+.kap .ap-key span {
+  transform: scaleX(0.82);
+}
+.autopilot .kap .ap-key {
+  width: 6.25%;
+  height: 14.4%;
+  color: #262324;
+  background: linear-gradient(145deg, #fffdf5, #f6f3eb 70%, #d2cec9);
+  text-shadow: 0 0.06cqw 0.09cqw #fff;
 }
 .kap .k-AP {
-  left: 3%;
-  bottom: 10%;
+  left: 3.8%;
+  bottom: 12%;
 }
 .kap .k-ARM,
 .kap .k-BARO {
-  top: 9%;
-  right: 12.5%;
+  top: 13%;
+  left: 79.5%;
 }
 .kap .k-BARO {
-  right: 2.8%;
-  width: 8.6%;
+  left: 89.5%;
 }
 .kap-modes {
   position: absolute;
-  left: 19%;
-  bottom: 10%;
-  width: 53%;
-  height: 17%;
+  left: 23.65%;
+  bottom: 12%;
+  width: 46.25%;
+  height: 14.4%;
+  background: radial-gradient(
+    circle at 39.2% 50%,
+    #060505 1.7%,
+    #151517 1.95%,
+    #fff3 2.35%,
+    transparent 2.6%
+  );
 }
-.kap-modes .ap-key {
-  width: 14%;
+.autopilot .kap-modes .ap-key {
+  position: relative;
+  width: 13.51%;
   height: 100%;
 }
 .kap-trim {
   position: absolute;
-  right: 17%;
-  bottom: 9%;
-  width: 8.5%;
-  height: 54%;
-  border: 1px solid #c1c2bf;
-  border-radius: 0.6cqw;
+  left: 72.3%;
+  top: 43%;
+  width: 8.3%;
+  height: 49%;
   flex-direction: column;
-  padding: 1.4% 0.45%;
+  padding: 1.02% 0;
+  border-radius: 0.62cqw;
+  box-shadow: inset 0 0 0 0.31cqw #e0ddd6;
 }
-.kap-trim .ap-key {
-  width: 100%;
-  height: 40%;
+.kap-trim::before {
+  content: '';
+  position: absolute;
+  top: -34%;
+  width: 21%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #030305;
+  box-shadow:
+    0 0.2cqw 0.22cqw #fff6,
+    0 -0.12cqw 0.1cqw #000;
+}
+.autopilot .kap-trim .ap-key {
+  position: relative;
+  width: 75%;
+  height: 35%;
 }
 .kap-lcd {
   position: absolute;
-  left: 13%;
-  top: 8%;
-  width: 59%;
-  height: 57%;
-  border-radius: 0.7cqw;
-  background: linear-gradient(165deg, #211e1b, #100e0b 48%, #181411);
-  border: 2px solid #101010;
+  left: 11.9%;
+  top: 7.9%;
+  width: 59.4%;
+  height: 47.4%;
+  border-radius: 0.45cqw;
+  background: linear-gradient(160deg, #3e302e, #1b0d09 32%, #23140e 70%, #100908);
   box-shadow:
-    0 1px 1px #fff4,
-    inset 0 2px 7px #000;
-  color: #ff9c39;
-  text-shadow: 0 0 0.9cqw #ef65008c;
-  font:
-    4cqw/1 'Courier New',
-    monospace;
-  padding: 1% 1.6%;
-}
-.kap-lcd > div {
-  height: 59%;
-  letter-spacing: 0.05em;
-}
-.kap-lcd strong {
-  font-size: 4.2cqw;
-  font-weight: normal;
-  min-width: 35%;
-  text-align: right;
+    0 0 0 0.22cqw #111,
+    0 0.32cqw 0.17cqw 0.22cqw #fff6,
+    inset 0.2cqw 0.45cqw 0.68cqw #000c;
+  color: #ff823e;
 }
 .kap-lcd svg {
-  display: inline-block;
-  vertical-align: middle;
-  height: 4.7cqw;
-  margin-left: 0.5cqw;
-  transform: skewX(-5deg);
-  filter: drop-shadow(0 0 0.4cqw #ef650080);
+  width: 100%;
+  height: 100%;
+  font-family: Arial, sans-serif;
+  font-weight: bold;
+  text-anchor: middle;
+  letter-spacing: 0.06em;
+  filter: drop-shadow(0 0 0.26cqw #ff4700cc);
 }
-.kap-lcd div + div {
-  height: 41%;
-  font-size: 2.21cqw;
-  letter-spacing: 0;
+.kap-dark {
+  opacity: 0.06;
 }
-.kap-lcd span:nth-child(2) {
-  font-size: 0.7em;
-}
-.kap-lcd div + div span:nth-child(2) {
-  font-size: inherit;
-}
+
+/* Raised, two-speed selector and the two push-to-sync encoders. */
 .ap-dial {
+  position: relative;
   border-radius: 50%;
   aspect-ratio: 1;
-  width: 100%;
-  position: relative;
-  background: radial-gradient(
-    circle at 52% 53%,
-    #242528 18%,
-    #333437 57%,
-    #18191b 60%,
-    #484a4b 66%,
-    #151619 69%
-  );
+  background:
+    repeating-conic-gradient(#0007 0deg 1.4deg, transparent 2.4deg 4deg),
+    linear-gradient(130deg, #727377, #2b2b2d 58%, #08080a);
   box-shadow:
-    0 0.55cqw 0.7cqw #000c,
-    inset 0 0.3cqw 0.35cqw #ffffff73;
+    0 0 0 0.22cqw #111,
+    0.45cqw 0.9cqw 0.8cqw #000c,
+    inset 0.15cqw 0.22cqw 0.25cqw #fff5;
 }
-.autopilot .ap-dial button {
-  height: 100%;
-  width: 33%;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: #c6c7c7;
-  border-radius: 50%;
-  font-size: 2.5cqw;
-}
-.autopilot .ap-dial .ap-sync {
-  position: absolute;
-  left: 33%;
-  width: 34%;
-}
-.kap .ap-dial {
-  position: absolute;
-  right: 4.3%;
-  width: 9%;
-  top: 45%;
-  z-index: 1;
-}
-.ap-outer {
-  position: absolute;
-  inset: -24%;
-  border-radius: 50%;
-  background: repeating-conic-gradient(#191a1c 0deg 5deg, #313235 5deg 10deg);
-  z-index: -1;
-  box-shadow: 0 3px 4px #000;
-}
-.ap-outer:after {
+.ap-dial::before,
+.ap-dial::after {
   content: '';
-  inset: 16%;
   position: absolute;
-  background: radial-gradient(circle at 52% 40%, #3a3b3c, #151618);
-  box-shadow:
-    0 3px 4px #000,
-    inset 0 1px 2px #888;
   border-radius: 50%;
   pointer-events: none;
 }
-.autopilot .ap-outer button {
-  width: 16%;
-  font-size: 2cqw;
+.autopilot .ap-dial button {
+  top: 0;
+  bottom: 0;
+  width: 34%;
+  border-radius: 50%;
+}
+.ap-dial button:first-child {
+  left: 0;
+}
+.ap-dial button:nth-child(2) {
+  right: 0;
+}
+.autopilot .ap-dial button:hover {
+  background: radial-gradient(#fff2, transparent 71%);
+}
+.ap-dial:has(button:active)::after {
+  filter: brightness(0.78);
+  translate: 0 0.28cqw;
+}
+.kap .ap-dial {
+  position: absolute;
+  width: 12.3%;
+  top: 43%;
+  left: 83%;
+}
+.kap .ap-dial::after {
+  background: url('./panel-grain.svg'), linear-gradient(155deg, #4b4c50, #252529 80%);
+  inset: 34% 17% 0%;
+  box-shadow:
+    0 0.4cqw 0.6cqw #000c,
+    inset 0.12cqw 0.15cqw 0.18cqw #fff3;
+}
+.kap .ap-dial::before {
+  inset: 25% 16% 5%;
+  background:
+    repeating-linear-gradient(90deg, #0006 0 0.18cqw, transparent 0.2cqw 0.42cqw),
+    linear-gradient(100deg, #333, #727274, #1b1b1d);
+  box-shadow:
+    0 -0.1cqw 0.3cqw 0.25cqw #111,
+    0 -0.32cqw 0.19cqw 0.32cqw #777;
+}
+.kap .ap-dial > button {
+  top: 29%;
+  width: 32%;
+  left: 18%;
+  z-index: 1;
+}
+.kap .ap-dial > button:nth-child(2) {
+  left: 50%;
+}
+.ap-outer {
+  position: absolute;
+  inset: -6%;
+}
+.ap-outer button::before {
+  content: '';
+  position: absolute;
+  inset: 0 -47% 65% 0;
+}
+.ap-outer button:nth-child(2)::before {
+  inset: 0 0 65% -47%;
 }
 .gfc-status {
   max-width: 530px;
@@ -275,30 +322,55 @@
   font-style: normal;
 }
 .gfc {
-  aspect-ratio: 3.04;
-  max-width: 530px;
+  aspect-ratio: 3.03;
+  max-width: 540px;
+  border-radius: 1.36cqw;
   background:
-    linear-gradient(
-        90deg,
-        transparent 32%,
-        #ddd 32% 32.3%,
-        transparent 32.3% 55.6%,
-        #ddd 55.6% 55.9%,
-        transparent 55.9%
-      )
-      center/100% 91% no-repeat,
-    linear-gradient(150deg, #3b3c40, #1c1d1f 60%, #292a2c);
+    linear-gradient(#e2e0d9 0 0) 32.3% 50%/0.3% 91% no-repeat,
+    linear-gradient(#e2e0d9 0 0) 55.85% 50%/0.3% 91% no-repeat,
+    radial-gradient(circle at 43.9% 14%, #a7a59f 1.75%, #545454 2%, transparent 2.3%),
+    url('./panel-grain.svg'),
+    linear-gradient(150deg, #323336, #202023 65%, #29292c);
 }
-.gfc .ap-key {
-  position: absolute;
-  width: 9.2%;
-  height: 21%;
-  background: linear-gradient(#404145, #27282b 90%);
-  color: white;
+.gfc::before,
+.gfc::after {
+  left: 4.1%;
+  top: 47%;
+}
+.gfc::after {
+  left: auto;
+  right: 4.1%;
 }
 .autopilot .gfc .ap-key {
-  border-radius: 1.2cqw;
-  font-weight: 500;
+  width: 8.6%;
+  height: 18.4%;
+  background: linear-gradient(167deg, #5b5c60, #363639 37%, #262628);
+  border-radius: 0.9cqw;
+  text-shadow: 0 0 0.35cqw #fff6;
+  font-size: 2.18cqw;
+}
+.gfc .ap-key[data-lit]::before {
+  content: '';
+  position: absolute;
+  left: 30%;
+  top: -40%;
+  width: 40%;
+  height: 28%;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  opacity: 0.045;
+}
+.gfc .ap-key[data-lit='true']::before {
+  opacity: 1;
+}
+.gfc .ap-key[data-lit='true']::after {
+  content: '';
+  position: absolute;
+  left: 35%;
+  width: 30%;
+  top: -40%;
+  height: 18%;
+  box-shadow: 0 0 1cqw #bcdeff85;
 }
 .gfc .k-AP,
 .gfc .k-FD {
@@ -310,27 +382,32 @@
 }
 .gfc .k-AP,
 .gfc .k-LVL {
-  top: 28%;
-}
-.gfc .k-AP:before,
-.gfc .k-LVL:before {
-  content: '';
-  position: absolute;
-  inset: 19% 14%;
-  border: 1px solid white;
-}
-.gfc .k-LVL:before {
-  border: 1.65cqw solid #52d0f7;
-  inset: 0;
-  border-radius: 1cqw;
+  top: 29.5%;
 }
 .gfc .k-FD,
 .gfc .k-YD {
-  bottom: 21%;
+  top: 58.5%;
+}
+.gfc .k-AP span,
+.gfc .k-LVL span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: 17% 13%;
+  border: 0.24cqw solid currentColor;
+}
+.autopilot .gfc .k-LVL {
+  background: linear-gradient(165deg, #b2f4ff, #42c8f6 55%, #2c97cf);
+}
+.gfc .k-LVL span {
+  background: #29292c;
+  border: none;
+  border-radius: 0.3cqw;
+  inset: 19%;
 }
 .gfc .k-APR,
 .gfc .k-IAS {
-  top: 13%;
+  top: 14%;
 }
 .gfc .k-NAV,
 .gfc .k-VNAV {
@@ -340,81 +417,141 @@
 .gfc .k-HDG,
 .gfc .k-VS,
 .gfc .k-ALT {
-  bottom: 6%;
+  top: 72%;
 }
 .gfc .k-APR,
 .gfc .k-NAV,
 .gfc .k-TRK {
-  left: 20.5%;
+  left: 21%;
 }
 .gfc .k-IAS,
 .gfc .k-VNAV,
 .gfc .k-VS {
-  right: 20.5%;
+  right: 21%;
 }
 .gfc .k-HDG {
-  left: 8%;
+  left: 8.45%;
 }
 .gfc .k-ALT {
-  right: 8%;
+  right: 8.45%;
 }
 .gfc-knob {
   position: absolute;
-  top: 7%;
-  left: 6%;
-  width: 13%;
-  text-align: center;
-  font-size: 1.6cqw;
+  top: 6%;
+  left: 5.2%;
+  width: 15%;
+  font-size: 2.25cqw;
   font-weight: bold;
+  text-shadow: 0 0 0.4cqw #fff6;
+  text-align: center;
 }
 .gfc-knob.alt {
   left: auto;
-  right: 6%;
+  right: 5.2%;
 }
-.gfc-knob .ap-dial {
-  margin: 0.75cqw 0;
+.gfc-knob span {
+  font-size: 1.68cqw;
+}
+.gfc .ap-dial {
+  width: 11cqw;
+  margin: 0.62cqw auto 0.78cqw;
+  box-shadow:
+    0 -0.12cqw 0.1cqw 0.18cqw #afa995,
+    0 0 0.3cqw 0.45cqw #060607,
+    0.3cqw 0.75cqw 0.7cqw #000e;
+}
+.gfc .ap-dial::before {
+  inset: 3% 3% 0;
+  background:
+    radial-gradient(circle at 50% 0%, #353639 16%, transparent 20%),
+    repeating-conic-gradient(#0009 0deg 2deg, transparent 3deg 6deg),
+    linear-gradient(140deg, #696a6e, #161619 54%);
+}
+.gfc .ap-dial::after {
+  inset: 9% 4% -1%;
+  background: url('./encoder-caps.svg') left center/200% 100%;
+}
+.alt .ap-dial::after {
+  background-position: right center;
+}
+.gfc .ap-dial button {
+  z-index: 1;
+}
+.gfc .ap-dial .ap-sync {
+  left: 33%;
 }
 .gfc-wheel {
   position: absolute;
-  top: 21%;
-  left: 57%;
-  width: 10%;
-  height: 55%;
+  top: 24%;
+  height: 52%;
+  left: 56.5%;
+  width: 10.5%;
+  background: radial-gradient(
+    ellipse 29% 65% at 70% 50%,
+    #3f3f41 76%,
+    #141416 96%,
+    transparent 100%
+  );
 }
-.gfc-wheel:before {
+.gfc-wheel::before {
   content: '';
   position: absolute;
-  inset: 3% 4% 3% 45%;
-  border-radius: 16%;
-  background: repeating-linear-gradient(#343537 0 2%, #0c0c0c 2% 3%, #626367 3% 4%);
+  inset: 0 10% 0 49%;
+  border-radius: 7%;
+  background:
+    linear-gradient(#050507, #0000 25%, #0005 62%, #040406),
+    repeating-linear-gradient(90deg, #0006 0 0.1cqw, transparent 0.18cqw 0.47cqw),
+    repeating-linear-gradient(#252527 0 0.12cqw, #909194 0.18cqw, #4b4c50 0.52cqw, #19191b 0.65cqw);
   box-shadow:
-    inset 0 1cqw 1cqw black,
-    inset 0 -1cqw 1cqw black,
-    0 1px 1px #aaa;
+    0 0 0 0.28cqw #080809,
+    inset 0.24cqw 0 0.22cqw #fff2,
+    inset -0.28cqw 0 0.3cqw #000b;
 }
-.gfc-wheel:after {
-  content: '↕';
+.gfc-wheel::after {
+  content: '';
   position: absolute;
-  top: 19%;
-  left: 4%;
-  font-size: 4.5cqw;
-  transform: scaleY(2);
+  top: 16%;
+  left: 15%;
+  height: 68%;
+  width: 15%;
+  background: currentColor;
+  clip-path: polygon(
+    50% 0,
+    100% 10%,
+    60% 10%,
+    60% 90%,
+    100% 90%,
+    50% 100%,
+    0 90%,
+    40% 90%,
+    40% 10%,
+    0 10%
+  );
   pointer-events: none;
 }
-.autopilot .gfc-wheel .ap-key {
+.autopilot .gfc-wheel .ap-key,
+.autopilot .gfc-wheel .ap-key:active {
   left: 0;
   width: 100%;
   height: 50%;
-  text-align: left;
-  border: none;
+  display: flex;
+  padding-left: 0.9cqw;
   background: none;
   box-shadow: none;
-  font-size: 1.95cqw;
-  display: flex;
+  font-size: 1.85cqw;
+}
+.gfc-wheel .k-Down {
+  top: 0;
 }
 .gfc-wheel .k-Up {
   bottom: 0;
   align-items: end;
+}
+.gfc-wheel:has(.k-Down:active)::before {
+  background-position-y: -0.32cqw;
+}
+.gfc-wheel:has(.k-Up:active)::before {
+  background-position-y: 0.32cqw;
 }
 .ap-flash,
 .ap-capture {
@@ -432,12 +569,24 @@
   }
 }
 @container (width<430px) {
-  .kap {
-    aspect-ratio: 3.15;
+  /* Extend the tap targets into the gaps between the keycaps. */
+  .autopilot .kap .ap-key {
+    font-size: 2.4cqw;
+    display: grid;
+    place-content: center;
   }
-  .gfc {
-    aspect-ratio: 2.65;
+  .kap .ap-key::after {
+    content: '';
+    position: absolute;
+    inset: -32% -15%;
   }
+  .autopilot .gfc .ap-key {
+    font-size: 2.4cqw;
+  }
+  .autopilot .gfc-wheel .ap-key {
+    font-size: 2cqw;
+  }
+
   .autopilot .sim-fields {
     gap: 4px;
   }
@@ -455,18 +604,4 @@
 .fd-cue {
   color: #f5a1f8;
   margin-bottom: 6px;
-}
-.autopilot .ap-face button:hover {
-  background-color: transparent;
-  color: white;
-}
-.autopilot .kap .ap-key:hover {
-  background: linear-gradient(#fff, #b8b9b7);
-  color: black;
-}
-.autopilot .gfc .ap-key:hover {
-  background: linear-gradient(#404145, #27282b);
-}
-.autopilot .gfc-wheel .ap-key:hover {
-  background: none;
 }
