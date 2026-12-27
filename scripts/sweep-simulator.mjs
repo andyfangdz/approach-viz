@@ -1,5 +1,6 @@
 // Exercise actual shipped guidance, including the MAP gate, through a full circuit.
 import { ProcedureFlight, initSync } from '../packages/approach-viz-core-wasm/approach_viz_core.js';
+import aircraft from '../crates/approach-viz-core/src/simulator/aircraft.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
@@ -17,11 +18,13 @@ const filters = process.argv.slice(2);
 const increment = (obj, key) => {
   obj[key] = (obj[key] ?? 0) + 1;
 };
+const missed = { crossingsGraded: 0, violations: 0 };
 const stepped = {
   total: 0,
   verticalVerified: 0,
   verticalSteps: 0,
   invalid: [],
+  aboveTable: [],
   completed: 0,
   crossingsGraded: 0,
   allMet: 0,
@@ -33,7 +36,6 @@ const stepped = {
 // A correct grade can be a failure if a short leg runs out of climb time.
 function verifyCrossings(id, expected, crossings, end, toga) {
   let previous = toga;
-  assert.equal(crossings.length, expected.length, id);
   let misses = 0;
   for (const [i, leg] of expected.entries()) {
     const c = crossings[i];
@@ -42,13 +44,26 @@ function verifyCrossings(id, expected, crossings, end, toga) {
     assert.equal(c.index, end.passed.length - leg.fromEnd, where);
     assert.equal(c.assignedFt, leg.target, where);
     assert.equal(c.selectedFt, leg.target, where);
-    // Check motion as well as the bug. At 1,200 ft/min a short leg may
-    // legitimately end before capture, but the aircraft must still climb.
-    const travel = (c.timeS - previous.timeS) * (1200 / 60);
-    assert.ok(travel > 0, where);
-    const delta = leg.target - previous.altitudeFt;
-    const altitude = previous.altitudeFt + Math.sign(delta) * Math.min(Math.abs(delta), travel);
-    assert.ok(Math.abs(c.altitudeFt - altitude) < 0.01, where);
+    // Integrate the independent Vy reference from the measured TOGA/crossing
+    // altitude. Allow one foot for the brief speed change onto the Vy schedule.
+    const ticks = Math.round((c.timeS - previous.timeS) * 10);
+    assert.ok(ticks > 0, where);
+    let altitude = previous.altitudeFt;
+    for (let j = 0; j < ticks && altitude !== leg.target; j++) {
+      if (altitude > leg.target) {
+        altitude = Math.max(leg.target, altitude - aircraft.maxDescentFpm / 600);
+        continue;
+      }
+      const level = Math.max(0, altitude / 1000);
+      const i = Math.floor(level);
+      const rate =
+        aircraft.climb[i][1] + (level - i) * (aircraft.climb[i + 1][1] - aircraft.climb[i][1]);
+      altitude = Math.min(leg.target, altitude + rate / 600);
+    }
+    assert.ok(
+      Math.abs(c.altitudeFt - altitude) < 1,
+      where + ' expected ' + altitude + ' got ' + c.altitudeFt
+    );
     previous = c;
     const low = leg.altitudeConstraint === '-' ? -Infinity : (leg.altitudeLower ?? leg.altitude);
     const high = leg.altitudeConstraint === '+' ? Infinity : leg.altitude;
@@ -123,13 +138,14 @@ for (const r of db
       stepped.verticalSteps += profile.length;
     } catch (error) {
       if (!String(error).startsWith('Cannot fly missed climb:')) throw error;
-      stepped.invalid.push(id + ' ' + String(error));
+      if (String(error).includes('Above aircraft performance table')) stepped.aboveTable.push(id);
+      else stepped.invalid.push(id + ' ' + String(error));
       invalid = true;
     }
   }
   let flight;
   try {
-    flight = new ProcedureFlight(input, finalLegs[0]?.altitude ?? 3000, 110);
+    flight = new ProcedureFlight(input, finalLegs[0]?.altitude ?? 3000, aircraft.approachKias);
   } catch (error) {
     const reason = String(error)
       .replace(/^Cannot fly procedure: /, '')
@@ -173,10 +189,13 @@ for (const r of db
       process.exitCode = 1;
       continue;
     }
-    if (isStepped) {
-      assert.ok(toga !== undefined && end.missed, id);
-      verifyCrossings(id, restrictions, flight.report().missedCrossings, end, toga);
-    }
+    assert.ok(toga !== undefined && end.missed, id);
+    const crossings = flight.report().missedCrossings;
+    assert.equal(crossings.length, restrictions.length, id);
+    missed.crossingsGraded += crossings.length;
+    missed.violations += crossings.filter((c) => !c.met).length;
+    if (isStepped) verifyCrossings(id, restrictions, crossings, end, toga);
+    else if (filters.length) console.table(crossings);
     completed++;
     if (!gsError) guided++;
     else increment(unavailable, gsError);
@@ -184,5 +203,5 @@ for (const r of db
     flight.free();
   }
 }
-console.log({ total, completed, guided, rejected, unavailable, stepped });
+console.log({ total, completed, guided, missed, rejected, unavailable, stepped });
 db.close();

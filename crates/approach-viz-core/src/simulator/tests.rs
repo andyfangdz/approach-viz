@@ -68,7 +68,7 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
     p.final_legs[1].course = Some(15.);
     p.final_legs[1].altitude = Some(2000.);
     p.final_legs[1].altitude_constraint = Some("+".into());
-    let route = p.route(110.).unwrap();
+    let route = p.route().unwrap();
     assert_eq!(route.legs.len(), 2);
     assert_eq!(route.legs[0].course_true, 0.);
     assert_eq!(route.legs[1].course_true, 3.);
@@ -77,7 +77,7 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
         "≥2000 ft"
     );
     p.final_legs[0] = leg(10, "A", "IF");
-    assert!(p.route(110.).err().unwrap().contains("Discontinuous"));
+    assert!(p.route().err().unwrap().contains("Discontinuous"));
 }
 
 #[test]
@@ -85,29 +85,29 @@ fn rejects_broken_data_without_skipping_a_leg() {
     for kind in ["HM", "RF", "AF", "PI", "CA", "DF", "IF", ""] {
         let mut p = procedure();
         p.final_legs[1].path_terminator = kind.into();
-        assert!(p.route(110.).is_err(), "{kind}");
+        assert!(p.route().is_err(), "{kind}");
     }
     let mut p = procedure();
     p.final_legs[1].is_missed_approach = true;
-    assert!(p.route(110.).is_err());
+    assert!(p.route().is_err());
     p.final_legs[1] = leg(20, "B", "CF");
-    assert!(p.route(110.).err().unwrap().contains("Missing CF"));
+    assert!(p.route().err().unwrap().contains("Missing CF"));
     p.final_legs[1].course = Some(360.1);
-    assert!(p.route(110.).is_err());
+    assert!(p.route().is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.final_legs[1].altitude = Some(3000.);
     p.final_legs[1].altitude_constraint = Some("between".into());
-    assert!(p.route(110.).is_err());
+    assert!(p.route().is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.mag_var = f64::NAN;
-    assert!(p.route(110.).is_err());
+    assert!(p.route().is_err());
     p.mag_var = 0.;
     p.waypoints[1].lat = 39.801;
-    assert!(p.route(110.).is_err());
+    assert!(p.route().is_err());
     p.waypoints[1].lat = f64::NAN;
-    assert!(p.route(110.).err().unwrap().contains("coordinates"));
+    assert!(p.route().err().unwrap().contains("coordinates"));
     p.waypoints.remove(1);
-    assert!(p.route(110.).err().unwrap().contains("Missing waypoint"));
+    assert!(p.route().err().unwrap().contains("Missing waypoint"));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn altitude_capture_and_five_second_latches_retain_recovered_busts() {
         vertical: Vertical::VS,
         vs_fpm: -600.,
         altitude_ft: 2700.,
-        speed_kt: 120.,
+        speed_kt: 100.,
         ..f.controls
     })
     .unwrap();
@@ -149,7 +149,7 @@ fn altitude_capture_and_five_second_latches_retain_recovered_busts() {
     assert!(f.findings.is_empty());
     f.step();
     assert_eq!(f.findings[0].time_s, 5.);
-    assert_eq!(f.speed, 120.);
+    assert_eq!(f.speed, 100.);
     fly(&mut f, 300);
     assert_eq!(f.altitude, 2700.);
     assert_eq!(f.vs, 0.);
@@ -160,7 +160,7 @@ fn altitude_capture_and_five_second_latches_retain_recovered_busts() {
         ..f.controls
     })
     .unwrap();
-    fly(&mut f, 800);
+    fly(&mut f, 1400);
     assert_eq!(f.altitude, 3000.);
     assert_eq!(f.findings.len(), 2);
 }
@@ -311,9 +311,9 @@ fn unsupported_missed_leg_and_ambiguous_map_fail_before_launch() {
     vector.is_missed_approach = true;
     p.missed_legs = Some(vec![map, vector]);
     p.fly_missed = true;
-    assert!(p.route(110.).err().unwrap().contains("Unsupported VD"));
+    assert!(p.route().err().unwrap().contains("Unsupported VD"));
     p.missed_legs.as_mut().unwrap()[1].is_map = true;
-    assert!(p.route(110.).err().unwrap().contains("ambiguous MAP"));
+    assert!(p.route().err().unwrap().contains("ambiguous MAP"));
 }
 
 #[test]
@@ -382,4 +382,87 @@ fn missed_targets_preserve_both_bounds_and_do_not_descend_to_a_lower_minimum() {
     assert_eq!(l.restriction(Some(2500.)).unwrap().unwrap().target, 2500.);
     l.altitude = None;
     assert!(l.restriction(None).is_err());
+}
+
+#[test]
+fn standard_day_climb_and_cruise_match_the_handbook() {
+    assert_eq!(AIRCRAFT.climb(0.), (74., 730.));
+    assert_eq!(AIRCRAFT.climb(2500.), (73., 637.5));
+    assert_eq!(AIRCRAFT.climb(8000.), (72., 410.));
+    assert_eq!(AIRCRAFT.climb(12000.), (72., 220.));
+    assert_eq!(AIRCRAFT.cruise_power(2000., 110.), Some([2400., 64.]));
+    assert_eq!(AIRCRAFT.cruise_power(8000., 124.), Some([2700., 77.]));
+    assert_eq!(AIRCRAFT.cruise_power(4000., 70.), None);
+    assert_eq!(AIRCRAFT.tas(110., 0.), 107.);
+    assert!((AIRCRAFT.tas(70., 2000.) - 72.1).abs() < 0.1);
+    assert!(AIRCRAFT.max_kias(10000.) < AIRCRAFT.max_kias(2000.));
+    // Integrating the rate column at calibrated TAS gives 25.82 NM
+    // (the separate whole-NM distance column gives 27).
+    assert!((AIRCRAFT.climb_nm(0., 10000.) - 25.82).abs() < 0.01);
+}
+
+#[test]
+fn performance_limits_apply_at_launch_and_in_flight() {
+    let p = procedure();
+    for (altitude, speed) in [(12001., 70.), (3000., 64.), (3000., 129.), (10000., 110.)] {
+        assert!(Flight::new(&p, altitude, speed).is_err());
+    }
+    let mut f = Flight::new(&p, 8000., 72.).unwrap();
+    let controls = Controls {
+        vertical: Vertical::VS,
+        altitude_ft: 9000.,
+        vs_fpm: 410.,
+        ..f.controls
+    };
+    assert!(
+        f.apply(Controls {
+            vs_fpm: 411.,
+            ..controls
+        })
+        .is_err()
+    );
+    assert!(
+        f.apply(Controls {
+            speed_kt: 95.,
+            ..controls
+        })
+        .is_err()
+    );
+    assert!(
+        f.apply(Controls {
+            altitude_ft: 7000.,
+            vs_fpm: -801.,
+            ..controls
+        })
+        .is_err()
+    );
+    assert!(
+        f.apply(Controls {
+            speed_kt: 300.,
+            ..controls
+        })
+        .is_err()
+    );
+    f.apply(controls).unwrap();
+    f.step();
+    assert_eq!(f.vs, 410.);
+    fly(&mut f, 600);
+    assert!(f.vs < 410. && f.vs > 360.);
+    f.apply(Controls {
+        vertical: Vertical::ALT,
+        altitude_ft: 7000.,
+        ..f.controls
+    })
+    .unwrap();
+    f.step();
+    assert_eq!(f.vs, -500.);
+}
+
+#[test]
+fn standard_rate_turn_can_consume_the_remaining_intercept() {
+    let from = Position { x: 0., z: 0. };
+    let fix = Position { x: 1.5, z: -1. };
+    assert!(from.intercept(45., fix, 90.).is_ok());
+    let rollout = from.rollout(180., 45., Some("L"), 7900.);
+    assert!(rollout.intercept(45., fix, 90.).is_err());
 }

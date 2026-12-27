@@ -2,12 +2,14 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Airport, Waypoint } from '@/lib/cifp/parser';
 import type { ApproachPlate, SerializedApproach } from '@/lib/types';
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import { RATES, type Controls, type Update } from './flight';
 import { elapsed, Instruments } from './Instruments';
 import { Session } from './session';
 import { Plate } from './Plate';
 import './simulator.css';
 
+const maxAltitude = (aircraft.climb.length - 1) * 1000;
 const Replay = lazy(() => import('./Replay'));
 
 function Field({
@@ -93,10 +95,29 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
         </div>
       </div>
       <div className="sim-fields">
-        <Field label="SPD kt" name="speedKt" value={c.speedKt} min={60} max={300} />
+        <Field
+          key={c.speedKt}
+          label="KIAS"
+          name="speedKt"
+          value={c.speedKt}
+          min={aircraft.minKias}
+          max={flight.maxKias}
+        />
         <Field label="HDG °M" name="headingDeg" value={c.headingDeg} min={0} max={360} />
-        <Field label="ALT ft" name="altitudeFt" value={c.altitudeFt} min={-1000} max={40000} />
-        <Field label="VS fpm" name="vsFpm" value={c.vsFpm} min={-3000} max={3000} />
+        <Field
+          label="ALT ft"
+          name="altitudeFt"
+          value={c.altitudeFt}
+          min={-1000}
+          max={maxAltitude}
+        />
+        <Field
+          label="VS fpm"
+          name="vsFpm"
+          value={c.vsFpm}
+          min={-aircraft.maxDescentFpm}
+          max={aircraft.climb[0][1]}
+        />
       </div>
       <div className="sim-fields">
         <Field label="Wind from °M" name="windFromDeg" value={c.windFromDeg} min={0} max={360} />
@@ -201,7 +222,9 @@ export function Simulator({
               });
             }}
           >
-            <small>FLIGHT BRIEFING</small>
+            <small>
+              {aircraft.name} · {aircraft.weightLb} lb
+            </small>
             <h2>Vectors to the {approach.type} approach</h2>
             <select
               aria-label="Route"
@@ -231,9 +254,15 @@ export function Simulator({
                 name="altitude"
                 value={(selected ?? approach.finalLegs)[0]?.altitude ?? 3000}
                 min={-1000}
-                max={40000}
+                max={maxAltitude}
               />
-              <Field label="Speed kt" name="speed" value={110} min={60} max={300} />
+              <Field
+                label="Speed KIAS"
+                name="speed"
+                value={aircraft.approachKias}
+                min={aircraft.minKias}
+                max={aircraft.speeds.vno}
+              />
             </div>
             <label>
               <input

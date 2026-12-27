@@ -1,5 +1,7 @@
 //! Fixed-step, point-mass procedure trainer in the scene's east/south NM frame.
+mod aircraft;
 mod lesson;
+use aircraft::AIRCRAFT;
 mod route;
 use lesson::{Lesson, Transmission};
 #[cfg(test)]
@@ -10,7 +12,6 @@ pub use route::Procedure;
 use route::{CAPTURE_NM, Leg, Position, Route};
 
 const DT: f64 = 0.1;
-const TURN_DEG_PER_SEC: f64 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
@@ -47,19 +48,48 @@ pub struct Controls {
 }
 
 impl Controls {
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, altitude: f64) -> Result<(), String> {
+        // Validate before indexing the performance tables on initial launch.
+        if !(-1000.0..=AIRCRAFT.ceiling()).contains(&altitude) {
+            return Err(format!(
+                "Altitude must be between -1000 and {} ft",
+                AIRCRAFT.ceiling()
+            ));
+        }
         for (label, value, min, max) in [
             ("Heading", self.heading_deg, 0., 360.),
-            ("Altitude", self.altitude_ft, -1000., 40000.),
-            ("Vertical speed", self.vs_fpm, -3000., 3000.),
-            ("Airspeed", self.speed_kt, 60., 300.),
+            ("Altitude", self.altitude_ft, -1000., AIRCRAFT.ceiling()),
+            (
+                "Vertical speed",
+                self.vs_fpm,
+                -AIRCRAFT.max_descent_fpm,
+                AIRCRAFT.climb(0.).1,
+            ),
+            (
+                "Airspeed",
+                self.speed_kt,
+                AIRCRAFT.min_kias,
+                AIRCRAFT.max_kias(altitude).floor(),
+            ),
             ("Wind direction", self.wind_from_deg, 0., 360.),
             ("Wind speed", self.wind_kt, 0., 50.),
-            ("Assigned altitude", self.assigned_ft, -1000., 40000.),
+            (
+                "Assigned altitude",
+                self.assigned_ft,
+                -1000.,
+                AIRCRAFT.ceiling(),
+            ),
         ] {
             if !(min..=max).contains(&value) {
                 return Err(format!("{label} must be between {min} and {max}"));
             }
+        }
+        let available = AIRCRAFT.available_fpm(altitude, self.speed_kt);
+        if self.vertical == Vertical::VS && self.vs_fpm > available {
+            return Err(format!(
+                "Climb limited to {:.0} ft/min at selected airspeed",
+                available.floor()
+            ));
         }
         Ok(())
     }
@@ -112,6 +142,9 @@ pub struct Snapshot<'a> {
     pub altitude_ft: f64,
     pub vs_fpm: f64,
     pub speed_kt: f64,
+    pub tas_kt: f64,
+    pub max_kias: f64,
+    pub cruise_power: Option<[f64; 2]>,
     pub controls: Controls,
     pub guidance: Option<Guidance<'a>>,
     pub passed: &'a [String],
@@ -148,10 +181,14 @@ pub struct MissedCrossing {
     pub met: bool,
 }
 
-// Same fixed-step capture for the autopilot, the independent assigned
-// altitude reference, and the vertical-only check of unsupported routes.
+// Independent full-power Vy reference, also used for vertical-only checks.
 fn climb_tick(altitude: f64, target: f64) -> f64 {
-    let step = route::CLIMB_FPM * DT / 60.;
+    let rate = if target < altitude {
+        AIRCRAFT.max_descent_fpm
+    } else {
+        AIRCRAFT.climb(altitude).1
+    };
+    let step = rate * DT / 60.;
     if (target - altitude).abs() <= step {
         target
     } else {
@@ -254,7 +291,7 @@ impl Leg {
 
 impl Flight {
     pub fn new(procedure: &Procedure, altitude: f64, speed: f64) -> Result<Self, String> {
-        let route = procedure.route(speed)?;
+        let route = procedure.route()?;
         let heading = normalize_heading(route.legs[0].course_true - procedure.mag_var);
         let controls = Controls {
             lateral: Lateral::HDG,
@@ -267,7 +304,7 @@ impl Flight {
             wind_kt: 0.,
             assigned_ft: altitude,
         };
-        controls.validate()?;
+        controls.validate(altitude)?;
         let mut flight = Self {
             cursor: 1,
             waiting_toga: false,
@@ -302,7 +339,7 @@ impl Flight {
     }
 
     pub fn apply(&mut self, controls: Controls) -> Result<(), String> {
-        controls.validate()?;
+        controls.validate(self.altitude)?;
         if controls.vertical == Vertical::GS {
             if let Some(error) = &self.route.glide_error {
                 return Err(error.clone());
@@ -335,6 +372,7 @@ impl Flight {
 
     pub fn snapshot(&self) -> Snapshot<'_> {
         let Position { x, z } = self.pos;
+        let tas = AIRCRAFT.tas(self.speed, self.altitude);
         Snapshot {
             waiting_toga: self.waiting_toga,
             missed: self.missed,
@@ -357,6 +395,13 @@ impl Flight {
             altitude_ft: self.altitude,
             vs_fpm: self.vs,
             speed_kt: self.speed,
+            tas_kt: tas,
+            max_kias: AIRCRAFT.max_kias(self.altitude).floor(),
+            cruise_power: if self.vs == 0. {
+                AIRCRAFT.cruise_power(self.altitude, tas)
+            } else {
+                None
+            },
             controls: self.controls,
             guidance: self
                 .active()
@@ -373,7 +418,7 @@ impl Flight {
         }
     }
 
-    fn desired_heading(&self, leg: &Leg) -> f64 {
+    fn desired_heading(&self, leg: &Leg, tas: f64) -> f64 {
         let c = self.controls;
         let lookahead = match c.lateral {
             Lateral::HDG => return c.heading_deg,
@@ -406,10 +451,10 @@ impl Flight {
             self.pos.bearing(leg.end) - self.mag_var
         };
         let crosswind = c.wind_kt * (c.wind_from_deg - track).to_radians().sin();
-        track + (crosswind / self.speed).asin().to_degrees()
+        track + (crosswind / tas).asin().to_degrees()
     }
 
-    fn move_aircraft(&mut self, target: f64) {
+    fn move_aircraft(&mut self, target: f64, tas: f64) {
         let c = self.controls;
         let mut turn = normalize_heading(target - self.heading + 180.) - 180.;
         if !self.waiting_toga && (turn.abs() < 8. || c.lateral == Lateral::HDG) {
@@ -420,59 +465,59 @@ impl Flight {
             Some("R") if turn < 0. => turn += 360.,
             _ => {}
         }
-        let limit = if c.lateral == Lateral::HDG {
-            TURN_DEG_PER_SEC
-        } else {
-            5.5
-        } * DT;
+        let limit = AIRCRAFT.standard_rate * DT;
         let rate = turn.clamp(-limit, limit) / DT;
-        self.bank = (rate.to_radians() * self.speed * 0.514444 / 9.80665)
+        self.bank = (rate.to_radians() * tas * 0.514444 / 9.80665)
             .atan()
             .to_degrees();
         self.heading = normalize_heading(self.heading + rate * DT);
-        self.speed += (c.speed_kt - self.speed).clamp(-2. * DT, 2. * DT);
         let (east, north) = (self.heading + self.mag_var).to_radians().sin_cos();
         let (from_east, from_north) = (c.wind_from_deg + self.mag_var).to_radians().sin_cos();
         self.track = normalize_heading(
-            (self.speed * east - c.wind_kt * from_east)
-                .atan2(self.speed * north - c.wind_kt * from_north)
+            (tas * east - c.wind_kt * from_east)
+                .atan2(tas * north - c.wind_kt * from_north)
                 .to_degrees(),
         );
-        self.pos.x += (self.speed * east - c.wind_kt * from_east) * DT / 3600.;
-        self.pos.z -= (self.speed * north - c.wind_kt * from_north) * DT / 3600.;
+        self.pos.x += (tas * east - c.wind_kt * from_east) * DT / 3600.;
+        self.pos.z -= (tas * north - c.wind_kt * from_north) * DT / 3600.;
 
-        if c.vertical == Vertical::GS {
-            let leg = self.active().expect("active GS leg");
-            let distance = leg
-                .guidance(self.pos, self.mag_var, self.cursor)
-                .distance_nm;
-            let target = leg.reference(distance).expect("validated GS profile");
-            self.vs = ((target - self.altitude) * 60. / DT).clamp(-1800., 1200.);
-            self.altitude += self.vs * DT / 60.;
-            return;
-        }
-        if self.missed && c.vertical == Vertical::ALT {
-            self.altitude = climb_tick(self.altitude, c.altitude_ft);
-            self.vs = if self.altitude == c.altitude_ft {
-                0.
-            } else {
-                (c.altitude_ft - self.altitude).signum() * route::CLIMB_FPM
-            };
-            return;
-        }
+        let altitude = self.altitude;
         let delta = c.altitude_ft - self.altitude;
-        self.vs = match c.vertical {
-            Vertical::ALT => (delta * 6.).clamp(-1200., 1200.),
+        let requested = match c.vertical {
+            Vertical::GS => {
+                let leg = self.active().expect("active GS leg");
+                let distance = leg
+                    .guidance(self.pos, self.mag_var, self.cursor)
+                    .distance_nm;
+                let target = leg.reference(distance).expect("validated GS profile");
+                (target - self.altitude) * 60. / DT
+            }
             Vertical::VS => c.vs_fpm,
-            Vertical::GS => unreachable!(),
+            Vertical::ALT if self.missed => delta * 60. / DT,
+            Vertical::ALT => (delta * 6.).max(-AIRCRAFT.descent_fpm),
+        };
+        self.vs = if requested > 0. {
+            requested.min(AIRCRAFT.available_fpm(altitude, self.speed))
+        } else {
+            requested.max(-AIRCRAFT.max_descent_fpm)
         };
         let change = self.vs * DT / 60.;
-        if delta.abs() <= change.abs().max(0.5) {
+        if c.vertical != Vertical::GS && delta.abs() <= change.abs().max(0.01) {
             self.altitude = c.altitude_ft;
             self.vs = 0.;
             self.controls.vertical = Vertical::ALT;
         } else {
             self.altitude += change;
+        }
+        // Keep the missed speed bug at Vy across altitude bands unless edited.
+        if self.missed && c.speed_kt == AIRCRAFT.climb(altitude).0 {
+            self.controls.speed_kt = AIRCRAFT.climb(self.altitude).0;
+        }
+        if self.altitude > altitude {
+            self.controls.speed_kt = self
+                .controls
+                .speed_kt
+                .min(AIRCRAFT.max_kias(self.altitude).floor());
         }
     }
 
@@ -496,6 +541,8 @@ impl Flight {
         let target = self.climb_target();
         self.controls.altitude_ft = target;
         self.controls.assigned_ft = target;
+        self.controls.speed_kt = AIRCRAFT.climb(self.altitude).0;
+        self.controls.vs_fpm = 0.;
         self.controls.vertical = Vertical::ALT;
         self.controls.lateral = Lateral::NAV;
     }
@@ -575,11 +622,13 @@ impl Flight {
 
     /// One decisecond. Completion is a single edge at the last fix.
     pub fn step(&mut self) -> bool {
-        let Some(leg) = self.active() else {
+        let Some(leg) = self.route.legs.get(self.passed.len()) else {
             return false;
         };
-        let target = self.desired_heading(leg);
-        self.move_aircraft(target);
+        self.speed += (self.controls.speed_kt - self.speed).clamp(-2. * DT, 2. * DT);
+        let tas = AIRCRAFT.tas(self.speed, self.altitude);
+        let target = self.desired_heading(leg, tas);
+        self.move_aircraft(target, tas);
         self.ticks += 1;
         let leg = &self.route.legs[self.passed.len()];
         if !self.waiting_toga {
@@ -619,7 +668,7 @@ impl Flight {
             (side(leg.path[0]) * side(self.pos) <= 0. || side(self.pos).abs() < 0.05)
                 && (next.end.x - self.pos.x) * s - (next.end.z - self.pos.z) * c > 0.
         } else if matches!(leg.kind.as_str(), "CA" | "VA" | "FA") {
-            self.altitude >= leg.restriction.as_ref().unwrap().target - 0.5
+            self.altitude >= leg.restriction.as_ref().unwrap().target
         } else if self.route.map == Some(self.passed.len()) {
             // Normal fix anticipation must never release TOGA before passing the MAP.
             g.distance_nm == 0. && self.pos.distance(leg.end) <= 0.1

@@ -6,6 +6,8 @@ import {
   initSync,
   ProcedureFlight
 } from '../../packages/approach-viz-core-wasm/approach_viz_core.js';
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
+import { airAngle, speeds } from './instruments/scales';
 import { Playback, type Start, type Update, type Instruments, type Report } from './flight';
 import { Session } from './session';
 import { plateProjection } from './projection';
@@ -41,6 +43,27 @@ function initial(): Update {
     flight.free();
   }
 }
+
+test('172S ASI and shipped aircraft agree on units, limits and climb performance', () => {
+  assert.deepEqual(speeds, { vso: 40, vs1: 48, vfe: 85, vfe10: 110, vno: 129, vne: 163 });
+  assert.equal(airAngle(40), 30);
+  assert.ok(Math.abs(airAngle(163) - 270) < 2);
+  assert.equal(airAngle(200), 318);
+  const input = procedure();
+  assert.throws(() => new ProcedureFlight(input, 8000, 163), /Airspeed/);
+  const flight = new ProcedureFlight(input, 8000, 72);
+  try {
+    const start: Instruments = flight.snapshot();
+    assert.ok(start.tasKt > start.speedKt && start.maxKias < speeds.vno);
+    const controls = { ...start.controls, vertical: 'VS', altitudeFt: 9000 };
+    assert.throws(() => flight.apply({ ...controls, vsFpm: 411 }), /Climb limited/);
+    flight.apply({ ...controls, vsFpm: 410 });
+    flight.step();
+    assert.equal(flight.snapshot().vsFpm, 410);
+  } finally {
+    flight.free();
+  }
+});
 
 test('the public WASM sequences the KTEB final, removes guidance and completes exactly once', () => {
   assert.deepEqual(
@@ -228,13 +251,17 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
   assert.ok(missedLegs);
   assert.equal(missedLegs[0].thresholdElevationFt, 5);
   const input = { ...procedure(), missedLegs, flyMissed: true };
-  const missing = new ProcedureFlight(input, 2000, 110);
+  const missing = new ProcedureFlight(input, 2000, aircraft.approachKias);
   try {
     assert.throws(() => missing.apply({ ...missing.snapshot().controls, vertical: 'GS' }), /TCH/);
   } finally {
     missing.free();
   }
-  const flight = new ProcedureFlight({ ...input, tchFt: 53, lesson: true }, 2000, 110);
+  const flight = new ProcedureFlight(
+    { ...input, tchFt: 53, lesson: true },
+    2000,
+    aircraft.approachKias
+  );
   try {
     assert.throws(() => flight.toga(), /MAP/);
     const initial = flight.snapshot().controls;
@@ -255,6 +282,7 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
         assert.ok(Math.abs(state.altitudeFt - 58) < 20);
         flight.acknowledge(3);
         flight.toga();
+        assert.equal(flight.snapshot().controls.speedKt, 74);
       }
       if (state.guidance?.kind === 'HM') entered = true;
     }
@@ -323,7 +351,7 @@ test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', (
   // Same airport, fixes and runway as the R06-Y fixture for this cycle.
   const input = { ...procedure(), finalLegs, missedLegs, flyMissed: true, lesson: true, tchFt: 53 };
   for (const bust of [false, true]) {
-    const flight = new ProcedureFlight(input, 2000, 110);
+    const flight = new ProcedureFlight(input, 2000, aircraft.approachKias);
     try {
       const initial = flight.snapshot().controls;
       flight.acknowledge(0);

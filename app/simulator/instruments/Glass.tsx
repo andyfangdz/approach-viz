@@ -13,6 +13,7 @@ import {
   radians,
   rotate,
   speeds,
+  standardRate,
   standardRateBank,
   ticks,
   turnRate
@@ -82,7 +83,7 @@ function Deviation({ x, y, ft, color }: { x: number; y: number; ft: number; colo
 function groundVector(f: Update) {
   const wind = (f.controls.windFromDeg - f.headingDeg) * radians;
   const across = -f.controls.windKt * Math.sin(wind);
-  const along = f.speedKt - f.controls.windKt * Math.cos(wind);
+  const along = f.tasKt - f.controls.windKt * Math.cos(wind);
   return { drift: Math.atan2(across, along) / radians, speed: Math.hypot(across, along) };
 }
 
@@ -166,7 +167,7 @@ function Horizon({ f }: { f: Update }) {
       {[-1, 1].map((side) => (
         <path
           key={side}
-          transform={rotate(side * standardRateBank(f.speedKt))}
+          transform={rotate(side * standardRateBank(f.tasKt))}
           d="M0 -71L-5 -79H5Z"
           fill={green}
           stroke="#18373c"
@@ -216,25 +217,26 @@ function Tape({
         <>
           <rect
             x="58"
-            y={y(speeds.max)}
+            y={y(speeds.vne)}
             width="8"
-            height={(speeds.max - speeds.lowHold) * scale}
+            height={(speeds.vne - speeds.vno) * scale}
             fill="#ffe000"
           />
           <rect
             x="58"
-            y={y(speeds.lowHold)}
+            y={y(speeds.vno)}
             width="8"
-            height={(speeds.lowHold - speeds.min) * scale}
+            height={(speeds.vno - speeds.vs1) * scale}
             fill="#36c357"
           />
           <rect
             x="58"
-            y={y(speeds.lesson)}
+            y={y(speeds.vfe)}
             width="4"
-            height={(speeds.lesson - speeds.min) * scale}
+            fill="white"
+            height={(speeds.vfe - speeds.vso) * scale}
           />
-          <path stroke="red" strokeWidth="4" d={`M55 ${y(speeds.max)}h11`} />
+          <path stroke="red" strokeWidth="4" d={`M55 ${y(speeds.vne)}h11`} />
         </>
       )}
       {ticks(9).map((i) => {
@@ -356,7 +358,7 @@ function Pfd({ f, color }: { f: Update; color: string }) {
         stroke="black"
         strokeWidth="3"
       />
-      <path d={`M160 231h${turnRate(f) * 14}`} stroke={magenta} strokeWidth="4" />
+      <path d={`M160 231h${(turnRate(f) / standardRate) * 42}`} stroke={magenta} strokeWidth="4" />
       <rect y="212" width="73" height="28" fill="black" stroke="#aaa" />
       <text x="15" y="231" fontSize="13">
         GS
