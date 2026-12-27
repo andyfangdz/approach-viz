@@ -1,5 +1,6 @@
 import type { Session } from './session';
 import type { Update } from './flight';
+import { annunciations } from './annunciations';
 import { Glass } from './instruments/Glass';
 import { SixPack } from './instruments/SixPack';
 import { heading } from './instruments/scales';
@@ -29,11 +30,12 @@ export function Instruments({
   const c = f.controls,
     g = f.guidance,
     n = f.needle;
+  const modes = f.panel ? annunciations(c, f.panel) : c;
   return (
     <div className={glass ? 'instruments glass' : 'instruments'}>
       <div className="sim-row">
         <b>
-          {c.lateral} {c.vertical}
+          {modes.lateral} {modes.vertical}
         </b>
         <span>
           {f.cruisePower &&
@@ -51,7 +53,7 @@ export function Instruments({
           </b>
           <span>
             {f.deviationFt !== undefined &&
-              `${c.vertical === 'VNAV' ? 'VNAV' : f.service === 'GS' ? 'GS' : 'GP'} ${Math.round(f.deviationFt)} ft · `}
+              `${f.service === 'GS' ? 'GS' : 'GP'} ${Math.round(f.deviationFt)} ft · `}
             {n && (
               <>
                 {f.panel?.source} {heading(n.courseDeg)} · {receiverText(n)}

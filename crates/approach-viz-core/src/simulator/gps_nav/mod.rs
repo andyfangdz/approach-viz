@@ -226,7 +226,7 @@ impl Flight {
     }
 
     fn gp_deviation(&self, g: &Guidance<'_>, needle: Needle) -> Option<f64> {
-        if !self.gp_available(needle) || needle.fraction().is_none_or(|v| v.abs() > 1.) {
+        if !self.gp_available(needle) {
             return None;
         }
         Some(self.altitude - self.final_slope(g)?)
@@ -237,6 +237,7 @@ impl Flight {
             && !self.missed
             && self.nav_index() >= self.route.final_start
             && self.route.glide_error.is_none()
+            && n.fraction().is_some_and(|v| v.abs() <= 1.)
             && Self::active_approach(n).is_some()
             && self.gps.service().is_some()
     }

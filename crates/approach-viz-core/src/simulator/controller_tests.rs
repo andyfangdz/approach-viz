@@ -117,6 +117,7 @@ fn gfc_vnav_requires_lower_preselect_then_hands_off_to_gp() {
     fly(&mut f, 800);
     assert_eq!(f.controls.vertical, Vertical::VNAV);
     assert!(f.altitude < 2500.);
+    assert_eq!(f.snapshot().deviation_ft, None);
     fly(&mut f, 2400);
     assert_eq!(f.controls.vertical, Vertical::GP);
     f.control(NAV).unwrap();

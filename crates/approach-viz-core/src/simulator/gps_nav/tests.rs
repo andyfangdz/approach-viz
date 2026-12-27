@@ -79,6 +79,63 @@ fn published_minima_profile_and_advisory_are_distinct() {
 }
 
 #[test]
+fn apr_coupling_depends_on_controller_and_gps_service() {
+    for (minimum, service, kap, gfc) in [
+        ("LPV", "LPV", Vertical::GS, Vertical::GP),
+        ("LNAV/VNAV", "L/VNAV", Vertical::GS, Vertical::GP),
+        ("LNAV", "LNAV+V", Vertical::ALT, Vertical::GP),
+        ("LNAV", "LNAV", Vertical::ALT, Vertical::ALT),
+    ] {
+        let mut p = gps_procedure(&[minimum]);
+        if service == "LNAV" {
+            p.final_legs[1].vertical_angle_deg = None;
+        }
+        for (unit, expected) in [(Unit::Kap140, kap), (Unit::Gfc500, gfc)] {
+            let mut f = Flight::new(&p, 1960., 70.).unwrap();
+            f.install(unit, "RNAV").unwrap();
+            f.control(Action::APR).unwrap();
+            assert_eq!(f.controls.vertical, Vertical::ALT);
+            assert_eq!(f.snapshot().deviation_ft, None);
+            fly(&mut f, 3400);
+            let state = f.snapshot();
+            assert_eq!(state.needle, Some(state.gps.as_ref().unwrap().needle));
+            assert_eq!(state.needle.unwrap().phase, service);
+            assert_eq!(state.deviation_ft.is_some(), service != "LNAV");
+            assert_eq!(state.controls.lateral, Lateral::NAV);
+            assert_eq!(state.controls.vertical, expected, "{unit:?} {service}");
+            if expected == Vertical::ALT {
+                assert_eq!(state.altitude_ft, 1960.);
+            } else {
+                assert!(state.deviation_ft.unwrap().abs() < 1.);
+                assert!(state.vs_fpm < 0.);
+                f.pos.x = 0.5;
+                f.step();
+                assert_eq!(f.snapshot().deviation_ft, None);
+                assert_eq!(f.controls.vertical, Vertical::ALT);
+            }
+        }
+    }
+}
+
+#[test]
+fn kap_nav_and_invalid_lpv_profile_cannot_capture_gs() {
+    let mut p = gps_procedure(&["LPV", "LNAV"]);
+    for action in [Action::NAV, Action::APR] {
+        if action == Action::APR {
+            p.tch_ft = None;
+        }
+        let mut f = Flight::new(&p, 1960., 70.).unwrap();
+        f.install(Unit::Kap140, "RNAV").unwrap();
+        f.control(action).unwrap();
+        fly(&mut f, 3400);
+        let state = f.snapshot();
+        assert_eq!(state.controls.vertical, Vertical::ALT);
+        assert_eq!(state.deviation_ft.is_some(), action == Action::NAV);
+        assert_eq!(state.gs_error.is_some(), action == Action::APR);
+    }
+}
+
+#[test]
 fn anticipates_turn_before_sequencing_at_the_bisector() {
     let mut p = procedure();
     p.waypoints[2].lat = 39.9;

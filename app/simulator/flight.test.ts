@@ -23,7 +23,7 @@ import { latLonToLocal } from '../scene/approach-path/coordinates';
 const shipped = readFileSync(new URL('../../public/approach_viz_core_bg.wasm', import.meta.url));
 initSync({ module: shipped });
 
-function procedure(): Start {
+function procedure(includeMap = false): Start {
   const parsed = parseCIFP(
     readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
   );
@@ -43,6 +43,7 @@ function procedure(): Start {
     refLon: airport.lon,
     magVar: airport.magVar,
     finalLegs: approach.finalLegs,
+    ...(includeMap && { missedLegs: approach.missedLegs, tchFt: 53 }),
     waypoints: [...parsed.waypoints.values()],
     altitudeFt: 3000,
     speedKt: 110
@@ -772,16 +773,79 @@ test('radio control events cross the worker WASM boundary without mixing the two
   }
 });
 
+function cdis(flight: ProcedureFlight) {
+  return renderToStaticMarkup(
+    createElement(SixPack, { f: cockpitUpdate(flight), dg: true, session: new Session() })
+  );
+}
+
+test('KAP stays lateral on LNAV with or without advisory vertical deviation on the KI 209A', () => {
+  for (const advisory of [false, true]) {
+    const input = procedure(true);
+    input.minima = ['LNAV'];
+    if (advisory) {
+      // Model an enriched FAF with the final segment's coded descent angle.
+      const faf = input.finalLegs.find((leg) => leg.isFinalApproachFix)!;
+      faf.verticalAngleDeg = input.missedLegs![0].verticalAngleDeg;
+    }
+    const flight = new ProcedureFlight(input, 1300, 70);
+    try {
+      flight.install('Kap140', 'RNAV');
+      flight.control('APR');
+      assert.equal(cockpitUpdate(flight).panel?.glideArmed, false);
+      for (let i = 0; i < 5000; i++) flight.step();
+      const f = cockpitUpdate(flight);
+      assert.equal(f.gps?.approach, advisory ? 'LNAV+V' : 'LNAV');
+      assert.equal(f.panel?.glide, undefined);
+      assert.equal(f.controls.vertical, 'ALT');
+      assert.equal(f.deviationFt !== undefined, advisory);
+      assert.equal(cdis(flight).includes('>GS<'), !advisory);
+    } finally {
+      flight.free();
+    }
+  }
+});
+
+test('KTEB LPV drives the KI 209A and arms then captures KAP GS through the shipped WASM', () => {
+  const flight = new ProcedureFlight(procedure(true), 1300, 70);
+  try {
+    flight.install('Kap140', 'RNAV');
+    flight.control({ Dg: true });
+    flight.control('APR');
+    assert.match(face(flight), /APR AP ALT GS ARM/);
+    assert.match(cdis(flight), />GS</);
+    flight.control('ToggleSource');
+    const radio = cockpitUpdate(flight);
+    assert.equal(radio.panel?.glideArmed, false);
+    assert.equal(radio.panel?.glide, undefined);
+    flight.control('ToggleSource');
+    assert.equal(cockpitUpdate(flight).panel?.glideArmed, false);
+    flight.control('APR');
+    flight.control({ Altitude: 500 });
+    for (let i = 0; i < 5000; i++) flight.step();
+    const f = cockpitUpdate(flight);
+    assert.equal(f.gps?.approach, 'LPV');
+    assert.equal(f.gps?.fix, 'RW06');
+    assert.deepEqual(f.needle, f.gps.needle);
+    assert.ok(f.needle.scale < 0.3);
+    assert.equal(f.deviationFt, f.gps.gpDeviationFt);
+    assert.ok(Math.abs(f.deviationFt!) < 1);
+    assert.doesNotMatch(cdis(flight), />GS</);
+    assert.match(face(flight), /APR AP GS 500 FT/);
+    assert.equal(f.panel?.altArmed, false);
+    assert.equal(f.panel?.glideArmed, false);
+    assert.equal(f.controls.vertical, 'GS');
+  } finally {
+    flight.free();
+  }
+});
+
 test('GPS GP capability and lateral scaling return after switching NAV 1 back from a radio', () => {
   const data = ktebIls();
-  const gps = procedure();
+  const gps = procedure(true);
   const flight = new ProcedureFlight(
     {
       ...gps,
-      missedLegs: parseCIFP(
-        readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
-      ).approaches.get('KTEB')![0].missedLegs,
-      tchFt: 53,
       radioData: { ...gps.radioData, stations: [data.station] }
     },
     2000,
@@ -916,18 +980,10 @@ test('KTEB worker tracks the extended FAF course, captures GP and requires SUSP 
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   const worker = new FlightWorker();
-  const parsed = parseCIFP(
-    readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
-  );
-  const missedLegs = parsed.approaches
-    .get('KTEB')!
-    .find((a) => a.procedureId === 'R06-Y')!.missedLegs;
   const start = await worker.start({
-    ...procedure(),
-    missedLegs,
+    ...procedure(true),
     lesson: true,
     flyMissed: true,
-    tchFt: 53,
     altitudeFt: 2000,
     speedKt: 70,
     controller: { unit: 'Gfc500', approach: 'RNAV' }

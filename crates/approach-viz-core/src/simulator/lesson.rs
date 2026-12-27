@@ -161,8 +161,10 @@ impl Flight {
         } else if p.transition.is_some() && self.receiver.source != autopilot::Source::GPS {
             "Fly the feeder with GPS NAV or HDG. Select the radio for final."
         } else if self.receiver.service.is_some() && self.route.glide_error.is_none() {
-            if self.receiver.source == autopilot::Source::GPS {
+            if self.receiver.service == Some("RNP") {
                 "Arm APR. Fly step-downs, then use VS on KAP 140 or GP on GFC 500."
+            } else if self.receiver.source == autopilot::Source::GPS {
+                "Arm APR. Fly step-downs and check for GS on KAP 140 or GP on GFC 500."
             } else {
                 "Arm APR. Fly published crossings until vertical capture."
             }

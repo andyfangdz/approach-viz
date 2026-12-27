@@ -98,8 +98,6 @@ pub struct Panel {
     dg: bool,
     reset_ticks: u8,
     intercept_heading: f64,
-    gps_glide: bool,
-    ils: bool,
     glide_armed: bool,
     alt_armed: bool,
     vnav_armed: bool,
@@ -146,6 +144,20 @@ fn bounded(value: f64, min: f64, max: f64) -> Result<f64, String> {
 }
 
 impl Flight {
+    // The KAP sees the navigator's enabled approach outputs as an analog
+    // glideslope. The receiver service and CDI still belong to the GPS.
+    fn glide_mode(&self, unit: Unit, source: Source) -> Option<V> {
+        match source {
+            Source::LOC if self.radio_has_gs() => Some(V::GS),
+            Source::GPS if self.route.glide_error.is_none() => match (unit, self.gps.service()?) {
+                (Unit::Kap140, "LPV" | "L/VNAV") => Some(V::GS),
+                (Unit::Gfc500, _) => Some(V::GP),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn install(&mut self, unit: Unit, approach: &str) -> Result<(), String> {
         if self.ticks != 0 || self.panel.is_some() {
             return Err("Select a controller before starting".into());
@@ -168,15 +180,6 @@ impl Flight {
                 "Missing {source:?} station data. Rebuild the database."
             ));
         }
-        let glide = match (
-            self.receiver.service,
-            unit,
-            self.route.glide_error.is_none(),
-        ) {
-            (Some("GS"), _, true) => Some(V::GS),
-            (Some(_), Unit::Gfc500, true) => Some(V::GP),
-            _ => None,
-        };
         self.panel = Some(Panel {
             unit,
             source,
@@ -184,9 +187,7 @@ impl Flight {
             dg: false,
             reset_ticks: 0,
             intercept_heading: self.heading,
-            gps_glide: glide == Some(V::GP),
-            glide,
-            ils: self.radio_has_gs(),
+            glide: self.glide_mode(unit, source),
             ap: true,
             fd: unit == Unit::Gfc500,
             yd: false,
@@ -271,14 +272,13 @@ impl Flight {
         if self.selected_service().is_none() || self.missed || self.waiting_toga {
             return None;
         }
-        if self.selected_source() == Source::GPS && self.controls.vertical != V::VNAV {
+        // VNAV step-down targets are independent of the CDI vertical input.
+        if self.selected_source() == Source::GPS {
             return gps?.gp_deviation_ft;
         }
         let profile = if self.panel.is_some() {
             let s = self.signals();
-            if self.controls.vertical == V::VNAV {
-                s.descent
-            } else if s.cdi.is_some_and(|v| v.abs() <= 1.) && s.vertical_signal {
+            if s.cdi.is_some_and(|v| v.abs() <= 1.) && s.vertical_signal {
                 s.slope
             } else {
                 None
@@ -308,18 +308,17 @@ impl Flight {
 
     pub(super) fn retune(&mut self) {
         let radio = self.radio_source(0);
-        let ils = self.radio_has_gs();
-        if let Some(p) = &mut self.panel {
+        if let Some(mut p) = self.panel {
             p.radio = radio;
-            p.ils = ils;
             if p.source != Source::GPS {
                 if p.coupled.is_some() {
                     self.controls.lateral = L::ROL
                 }
                 p.clear_course(&mut self.controls);
                 p.source = radio;
-                p.glide = (radio == Source::LOC && p.ils).then_some(V::GS);
+                p.glide = self.glide_mode(p.unit, radio);
             }
+            self.panel = Some(p);
         }
     }
     pub fn control(&mut self, action: Action) -> Result<(), String> {
@@ -370,6 +369,9 @@ impl Flight {
         }
         let previous = c.vertical;
         p.input(action, &mut c, s)?;
+        if action == Action::ToggleSource {
+            p.glide = self.glide_mode(p.unit, p.source);
+        }
         if previous != c.vertical {
             p.capture_ticks = 0;
         }
@@ -578,13 +580,6 @@ impl Panel {
                 } else {
                     Source::GPS
                 };
-                self.glide = if self.source == Source::LOC && self.ils {
-                    Some(V::GS)
-                } else if self.source == Source::GPS && self.gps_glide {
-                    Some(V::GP)
-                } else {
-                    None
-                };
             }
             Course(_) if self.source == Source::GPS => {
                 return Err("GPS follows the flight plan".into());
@@ -715,14 +710,14 @@ impl Panel {
                 self.glide_armed = mode == Coupling::APR && self.glide.is_some();
             }
         }
-        if c.vertical == V::GS && !s.vertical_signal {
+        if matches!(c.vertical, V::GS | V::GP) && !s.vertical_signal {
             self.hold(c, s.altitude);
         }
         if self.glide_armed
             && s.vertical_signal
             && self.coupled == Some(Coupling::APR)
             && s.cdi.is_some_and(|v| v.abs() < 1.)
-            && (self.glide != Some(V::GP) || s.at_faf)
+            && (self.source != Source::GPS || s.at_faf)
             && s.slope
                 .is_some_and(|path| (-25.0..=35.).contains(&(path - s.altitude)))
         {
@@ -757,7 +752,7 @@ impl Panel {
             V::PROFILE => unreachable!("headless route only"),
             // Moving past the GS site can remove the signal between the
             // lateral update and the next capture pass.
-            V::GS if !s.vertical_signal => 0.,
+            V::GS | V::GP if !s.vertical_signal => 0.,
             V::GS | V::GP => follow(s.slope.expect("validated approach")).min(0.),
             V::VNAV => follow(s.descent.expect("validated VNAV")).min(0.),
             V::LVL => 0.,
