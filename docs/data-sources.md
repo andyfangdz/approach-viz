@@ -10,6 +10,12 @@ External data feeds and their ingestion paths.
 - `build-db` uses a historical fixture only when the same airport/procedure ID is absent from the current CIFP, so a current FAA record always wins. Each fixture includes hashes of its exact captured procedure JSON and waypoint rows plus preserved plate metadata; fixture loading validates the PDF byte count, SHA-256, PDF header, and `/GPTS` + `/LPTS` markers.
 - Historical fallback rows are stored in `approaches` with `source = historical`, their captured `source_cycle`, and approach-specific preserved waypoint JSON. Scene payloads expose that provenance. Historical geometry is not matched to current minimums, missed-instruction, vertical-profile, or live plate metadata; an exact airport/procedure/source-cycle fixture lookup supplies only its preserved historical plate metadata.
 
+## Simulator radios
+
+`download-data` fetches the APT and FRQ CSV archives from the [FAA 28-day NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) for the CIFP effective date. `lib/cifp/radios.ts` uses `csv-parse` to join `APT_BASE.csv` airport IDs and ICAO identifiers to the serviced facilities in `FRQ.csv`. Missing inputs, invalid headers and mismatched cycles fail database generation. `com_channels` retains primary VHF approach (APCH/P), local control (LCL/P), ATIS and D-ATIS records, including sector text and radio call names.
+
+`nav_stations` stores CIFP localizer and VOR facilities with integer kHz, station variation, beam width, glideslope data and VOR service class as applicable. Rebuild with `npm run prepare-data` when upgrading. See [receiver selection and service limits](procedure-simulator.md#guidance-and-limits).
+
 ## Airspace Overlays
 
 - Source: `drnic/faa-airspace-data` GitHub repository (`class_b`, `class_c`, `class_d` GeoJSON).
