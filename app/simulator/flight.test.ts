@@ -188,3 +188,28 @@ test('worker crashes while paused and failed RPCs clear the aircraft and dispose
   assert.equal(session.read().update, undefined);
   assert.equal(disposed, 2);
 });
+
+test('ATC deadlines, independent readbacks, vector compliance and recorded paths use simulation time', () => {
+  const flight = new ProcedureFlight({ ...procedure(), lesson: true }, 3000, 110);
+  try {
+    flight.acknowledge(0);
+    for (let i = 0; i < 250; i++) flight.step();
+    const turn: Instruments = flight.snapshot();
+    assert.match(turn.transmission?.message ?? '', /080/);
+    assert.equal(turn.controls.headingDeg, 60);
+    flight.acknowledge(1);
+    flight.apply({ ...turn.controls, headingDeg: 80 });
+    for (let i = 0; i < 250; i++) flight.step();
+    flight.acknowledge(2);
+    flight.apply({ ...turn.controls, lateral: 'NAV' });
+    for (let i = 0; i < 6000 && !flight.step(); i++) {}
+    const report = flight.report();
+    assert.equal(report.complete, true);
+    assert.equal(report.score, 100);
+    assert.equal(report.procedure.length, 4);
+    assert.ok(report.track.length > 100);
+    assert.equal(report.log.length, 3);
+  } finally {
+    flight.free();
+  }
+});

@@ -1577,3 +1577,26 @@ a:focus-visible,
     display: none;
   }
 }
+
+.sim-launch {
+  position: absolute;
+  z-index: 26;
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  background: rgba(16, 17, 34, 0.97);
+  font-family: inherit;
+  touch-action: pan-y;
+}
+.sim-launch {
+  text-decoration: none;
+  top: calc(16px + var(--controls-overlay-offset, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  color: var(--accent);
+  border-color: var(--accent-deep);
+  cursor: pointer;
+  font-weight: 600;
+}

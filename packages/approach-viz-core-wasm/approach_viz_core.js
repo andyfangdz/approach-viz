@@ -12,6 +12,12 @@ export class ProcedureFlight {
         wasm.__wbg_procedureflight_free(ptr, 0);
     }
     /**
+     * @param {number} index
+     */
+    acknowledge(index) {
+        wasm.procedureflight_acknowledge(this.__wbg_ptr, index);
+    }
+    /**
      * @param {any} controls
      */
     apply(controls) {
@@ -33,6 +39,16 @@ export class ProcedureFlight {
         this.__wbg_ptr = ret[0] >>> 0;
         ProcedureFlightFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * @returns {any}
+     */
+    report() {
+        const ret = wasm.procedureflight_report(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * @returns {any}
@@ -537,6 +553,11 @@ function __wbg_get_imports() {
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
+            return ret;
+        },
+        __wbindgen_cast_0000000000000003: function(arg0) {
+            // Cast intrinsic for `U64 -> Externref`.
+            const ret = BigInt.asUintN(64, arg0);
             return ret;
         },
         __wbindgen_init_externref_table: function() {

@@ -85,7 +85,12 @@ pub fn decode_and_prepare_mrms(
     let dm = crate::types::DeclutterMode::from_wire(declutter_mode);
 
     let prepared = crate::mrms_preprocess::prepare_volume(
-        &vol_view, min_dbz_tenths, pm, dm, apply_earth_curvature, ref_lat,
+        &vol_view,
+        min_dbz_tenths,
+        pm,
+        dm,
+        apply_earth_curvature,
+        ref_lat,
     );
 
     // 3. Cross-section (optional — also reads from FbVolumeView)
@@ -145,7 +150,11 @@ pub fn decode_and_prepare_mrms(
             "maxCorrectedTopFeet": tex.max_corrected_top_feet,
         })
     });
-    set_prop(&root, "volumeTexture", &or_null(volume_texture.transpose()?))?;
+    set_prop(
+        &root,
+        "volumeTexture",
+        &or_null(volume_texture.transpose()?),
+    )?;
 
     // -- cross-section --
     let cross_section = cross_section.as_ref().map(|cs| -> Result<_, JsValue> {
@@ -197,7 +206,8 @@ pub fn decode_and_prepare_mrms(
     // -- volume payload — metadata read directly from the FB root. The raw
     //    positional/size columns are not emitted: rendering consumes the
     //    joined `renderVolume` columns instead.
-    let lvc: Vec<u32> = fb.layer_voxel_counts()
+    let lvc: Vec<u32> = fb
+        .layer_voxel_counts()
         .map(|v| v.iter().collect())
         .unwrap_or_default();
     // Phase code — u8 column maps straight onto the FB buffer bytes. Kept at
@@ -215,7 +225,6 @@ pub fn decode_and_prepare_mrms(
 
     Ok(root.into())
 }
-
 
 /// Convert SoA echo-top column Vecs into a JS object with Float32Array views.
 ///
@@ -375,11 +384,20 @@ impl WasmTrafficState {
             collect_fb_history_hexes(bfb, &mut history_set, &returned_history_hexes);
         }
 
-        self.inner
-            .merge(&ac_view, now_ms_i64, history_minutes, hide_ground, &backfill_history);
+        self.inner.merge(
+            &ac_view,
+            now_ms_i64,
+            history_minutes,
+            hide_ground,
+            &backfill_history,
+        );
 
         // Read metadata directly from FB.
-        let error = if fb.flags() & 1 != 0 { fb.error() } else { None };
+        let error = if fb.flags() & 1 != 0 {
+            fb.error()
+        } else {
+            None
+        };
         let obj = js_object! {
             "trackCount": self.inner.track_count() as u32,
             "fetchedAtMs": fb.fetched_at_ms() as f64,
@@ -401,7 +419,8 @@ impl WasmTrafficState {
         history_minutes: f64,
         hide_ground: bool,
     ) -> Result<JsValue, JsValue> {
-        self.inner.recompute(now_ms as i64, history_minutes, hide_ground);
+        self.inner
+            .recompute(now_ms as i64, history_minutes, hide_ground);
 
         Ok(js_object! { "trackCount": self.inner.track_count() as u32 }.into())
     }
@@ -647,8 +666,8 @@ pub struct ProcedureFlight(crate::simulator::Flight);
 impl ProcedureFlight {
     #[wasm_bindgen(constructor)]
     pub fn new(input: JsValue, altitude_ft: f64, speed_kt: f64) -> Result<Self, JsValue> {
-        let procedure = serde_wasm_bindgen::from_value(input)
-            .map_err(|e| js_err("Malformed procedure", e))?;
+        let procedure =
+            serde_wasm_bindgen::from_value(input).map_err(|e| js_err("Malformed procedure", e))?;
         crate::simulator::Flight::new(&procedure, altitude_ft, speed_kt)
             .map(Self)
             .map_err(|e| js_err("Cannot fly procedure", e))
@@ -664,8 +683,13 @@ impl ProcedureFlight {
         self.0.step()
     }
 
+    pub fn acknowledge(&mut self, index: usize) {
+        self.0.acknowledge(index);
+    }
+    pub fn report(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.0.report()).map_err(|e| js_err("Flight report", e))
+    }
     pub fn snapshot(&self) -> Result<JsValue, JsValue> {
-        serde_wasm_bindgen::to_value(&self.0.snapshot())
-            .map_err(|e| js_err("Flight snapshot", e))
+        serde_wasm_bindgen::to_value(&self.0.snapshot()).map_err(|e| js_err("Flight snapshot", e))
     }
 }

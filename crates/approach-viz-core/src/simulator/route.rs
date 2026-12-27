@@ -9,6 +9,8 @@ pub(super) const CAPTURE_NM: f64 = 0.3;
     serde(rename_all = "camelCase")
 )]
 pub struct Procedure {
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub lesson: bool,
     pub ref_lat: f64,
     pub ref_lon: f64,
     pub mag_var: f64,

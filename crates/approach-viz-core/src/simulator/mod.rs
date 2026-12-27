@@ -1,5 +1,7 @@
 //! Fixed-step, point-mass procedure trainer in the scene's east/south NM frame.
+mod lesson;
 mod route;
+use lesson::{Lesson, Transmission};
 #[cfg(test)]
 mod tests;
 
@@ -95,6 +97,10 @@ pub struct Guidance<'a> {
     serde(rename_all = "camelCase")
 )]
 pub struct Snapshot<'a> {
+    pub transmission: Option<&'a Transmission>,
+    pub message_id: usize,
+    pub bank_deg: f64,
+    pub track_deg: f64,
     pub time_s: f64,
     pub heading_deg: f64,
     pub altitude_ft: f64,
@@ -120,6 +126,9 @@ impl Debounce {
 }
 
 pub struct Flight {
+    lesson: Lesson,
+    bank: f64,
+    track: f64,
     route: Route,
     ref_lat: f64,
     mag_var: f64,
@@ -168,7 +177,10 @@ impl Flight {
             assigned_ft: altitude,
         };
         controls.validate()?;
-        Ok(Self {
+        let mut flight = Self {
+            lesson: Lesson::default(),
+            bank: 0.,
+            track: heading + procedure.mag_var,
             pos: route.start,
             route,
             ref_lat: procedure.ref_lat,
@@ -184,7 +196,11 @@ impl Flight {
             wrong_bug: Debounce::default(),
             off_altitude: Debounce::default(),
             off_course: Debounce::default(),
-        })
+        };
+        if procedure.lesson {
+            flight.begin_lesson();
+        }
+        Ok(flight)
     }
 
     pub fn apply(&mut self, controls: Controls) -> Result<(), String> {
@@ -193,6 +209,9 @@ impl Flight {
             && (controls.altitude_ft - self.altitude) * controls.vs_fpm <= 0.
         {
             return Err("Select a vertical speed toward a different altitude".into());
+        }
+        if !self.lesson.log.is_empty() && controls.assigned_ft != self.controls.assigned_ft {
+            return Err("ATC owns the assigned altitude".into());
         }
         if controls.assigned_ft != self.controls.assigned_ft {
             self.wrong_bug = Debounce::default();
@@ -209,6 +228,10 @@ impl Flight {
     pub fn snapshot(&self) -> Snapshot<'_> {
         let Position { x, z } = self.pos;
         Snapshot {
+            transmission: self.lesson.log.last(),
+            message_id: self.lesson.log.len().saturating_sub(1),
+            bank_deg: self.bank,
+            track_deg: self.track,
             time_s: self.ticks as f64 * DT,
             heading_deg: self.heading,
             altitude_ft: self.altitude,
@@ -257,10 +280,19 @@ impl Flight {
         let c = self.controls;
         let turn = normalize_heading(target - self.heading + 180.) - 180.;
         let limit = TURN_DEG_PER_SEC * DT;
-        self.heading = normalize_heading(self.heading + turn.clamp(-limit, limit));
+        let rate = turn.clamp(-limit, limit) / DT;
+        self.bank = (rate.to_radians() * self.speed * 0.514444 / 9.80665)
+            .atan()
+            .to_degrees();
+        self.heading = normalize_heading(self.heading + rate * DT);
         self.speed += (c.speed_kt - self.speed).clamp(-2. * DT, 2. * DT);
         let (east, north) = (self.heading + self.mag_var).to_radians().sin_cos();
         let (from_east, from_north) = (c.wind_from_deg + self.mag_var).to_radians().sin_cos();
+        self.track = normalize_heading(
+            (self.speed * east - c.wind_kt * from_east)
+                .atan2(self.speed * north - c.wind_kt * from_north)
+                .to_degrees(),
+        );
         self.pos.x += (self.speed * east - c.wind_kt * from_east) * DT / 3600.;
         self.pos.z -= (self.speed * north - c.wind_kt * from_north) * DT / 3600.;
 
@@ -315,7 +347,12 @@ impl Flight {
                 self.altitude
             ));
         }
-        if self.off_course.triggered(xtk.abs() > 0.5) {
+        if !self.lesson.log.is_empty() {
+            self.lesson_tick(xtk, self.altitude - assigned);
+        }
+        if (self.lesson.log.is_empty() || self.lesson.log.len() >= 3)
+            && self.off_course.triggered(xtk.abs() > 0.5)
+        {
             self.record(format!(
                 "Off course by {:.2} NM {}",
                 xtk.abs(),

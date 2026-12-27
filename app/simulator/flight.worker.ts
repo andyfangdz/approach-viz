@@ -48,7 +48,9 @@ class FlightWorker {
         this.inputError = String(error);
       }
     }
+    if (command.type === 'ack' && !this.playback.completed) flight.acknowledge(command.index);
     const snapshot: Instruments & { pose: number[] } = flight.snapshot();
+    if (command.type === 'end' || this.playback.completed) snapshot.report = flight.report();
     const pose = new Float64Array(snapshot.pose);
     const update = {
       ...snapshot,

@@ -4,8 +4,10 @@
 export class ProcedureFlight {
     free(): void;
     [Symbol.dispose](): void;
+    acknowledge(index: number): void;
     apply(controls: any): void;
     constructor(input: any, altitude_ft: number, speed_kt: number);
+    report(): any;
     snapshot(): any;
     step(): boolean;
 }
@@ -120,8 +122,10 @@ export interface InitOutput {
     readonly approach_path_resolve_hold_leg_length_nm: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly decode_and_prepare_echo_top: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly decode_and_prepare_mrms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
+    readonly procedureflight_acknowledge: (a: number, b: number) => void;
     readonly procedureflight_apply: (a: number, b: any) => [number, number];
     readonly procedureflight_new: (a: any, b: number, c: number) => [number, number, number];
+    readonly procedureflight_report: (a: number) => [number, number, number];
     readonly procedureflight_snapshot: (a: number) => [number, number, number];
     readonly procedureflight_step: (a: number) => number;
     readonly wasmtrafficstate_build_render_tracks: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];

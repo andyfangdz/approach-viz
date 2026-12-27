@@ -1,6 +1,27 @@
 import type { ApproachLeg, Waypoint } from '@/lib/cifp/parser';
 
+export interface Transmission {
+  timeS: number;
+  message: string;
+  acknowledgedS?: number;
+  late: boolean;
+  violation: boolean;
+  complied: boolean;
+}
+export interface Report {
+  score: number;
+  complete: boolean;
+  lateral: number;
+  vertical: number;
+  altitude: number;
+  readback: number;
+  compliance: number;
+  track: [number, number, number, number][];
+  procedure: [number, number][];
+  log: Transmission[];
+}
 export interface Start {
+  lesson?: boolean;
   refLat: number;
   refLon: number;
   magVar: number;
@@ -24,6 +45,11 @@ export interface Controls {
 }
 
 export interface Instruments {
+  bankDeg: number;
+  trackDeg: number;
+  messageId: number;
+  transmission?: Transmission;
+  report?: Report;
   timeS: number;
   headingDeg: number;
   altitudeFt: number;
@@ -51,9 +77,10 @@ export interface Update extends Instruments {
 export type Command =
   | { type: 'run' | 'pause' | 'read' | 'end' }
   | { type: 'rate'; rate: number }
+  | { type: 'ack'; index: number }
   | { type: 'apply'; controls: Controls };
 
-export const RATES = [0.5, 1, 1.5, 2, 3, 5, 10];
+export const RATES = [0.5, 1, 1.5, 2, 3, 5, 10, 30, 60];
 
 export class Playback {
   running = false;

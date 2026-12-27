@@ -28,6 +28,7 @@ fn leg(sequence: i32, name: &str, kind: &str) -> ApproachPathLeg {
 
 fn procedure() -> Procedure {
     Procedure {
+        lesson: false,
         ref_lat: 40.,
         ref_lon: -74.,
         mag_var: -12.,
@@ -208,4 +209,24 @@ fn invalid_controls_leave_the_session_untouched() {
         assert!(f.apply(invalid).is_err());
         assert_eq!(f.controls, old);
     }
+}
+
+#[test]
+fn acknowledgement_is_independent_of_compliance_and_pause() {
+    let mut p = procedure();
+    p.lesson = true;
+    let mut f = Flight::new(&p, 3000., 110.).unwrap();
+    fly(&mut f, 150);
+    assert!(f.findings.is_empty());
+    f.step();
+    f.acknowledge(0);
+    f.acknowledge(0);
+    assert_eq!(f.findings.len(), 1);
+    fly(&mut f, 99);
+    f.acknowledge(1);
+    fly(&mut f, 250);
+    assert_eq!(f.findings.len(), 2);
+    assert_eq!(f.lesson.log.len(), 3);
+    assert_eq!(f.report().track.len(), 51);
+    assert!(!f.report().complete);
 }

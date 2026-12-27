@@ -230,7 +230,6 @@ export interface HeaderControlsProps {
 }
 
 export interface SceneCanvasProps {
-  simulator: import('../simulator/session').Session | null;
   airport: NonNullable<SceneData['airport']>;
   sceneData: SceneData;
   contextApproach: Approach | null;

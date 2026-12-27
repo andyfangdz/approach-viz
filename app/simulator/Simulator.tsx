@@ -1,18 +1,14 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+'use client';
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Airport, Waypoint } from '@/lib/cifp/parser';
-import type { SerializedApproach } from '@/lib/types';
-import { RATES, type Controls, type Start, type Update } from './flight';
+import type { ApproachPlate, SerializedApproach } from '@/lib/types';
+import { RATES, type Controls, type Update } from './flight';
 import { elapsed, Instruments } from './Instruments';
-import type { Session } from './session';
+import { Session } from './session';
+import { Plate } from './Plate';
 import './simulator.css';
 
-interface Props {
-  session: Session;
-  onOpen: () => void;
-  airport: Airport;
-  approach: SerializedApproach;
-  waypoints: Waypoint[];
-}
+const Replay = lazy(() => import('./Replay'));
 
 function Field({
   label,
@@ -65,7 +61,7 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
             speedKt: number('speedKt'),
             windFromDeg: number('windFromDeg'),
             windKt: number('windKt'),
-            assignedFt: number('assignedFt')
+            assignedFt: c.assignedFt
           }
         });
       }}
@@ -91,9 +87,6 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
               {mode}
             </label>
           ))}
-          <button type="button" disabled title="Glideslope is unavailable">
-            GS
-          </button>
         </div>
       </div>
       <div className="sim-fields">
@@ -105,7 +98,6 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
       <div className="sim-fields">
         <Field label="Wind from °M" name="windFromDeg" value={c.windFromDeg} min={0} max={360} />
         <Field label="Wind kt" name="windKt" value={c.windKt} min={0} max={50} />
-        <Field label="Assigned ft" name="assignedFt" value={c.assignedFt} min={-1000} max={40000} />
       </div>
       {flight.inputError && <p role="alert">{flight.inputError}</p>}
       <button className="sim-apply">Apply autopilot</button>
@@ -117,204 +109,233 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
   );
 }
 
-function Debrief({ flight }: { flight: Update }) {
-  return (
-    <div className="sim-debrief">
-      <strong>Debrief · {flight.findings.length} findings</strong>
-      <p>{flight.passed.length ? 'Passed ' + flight.passed.join(' → ') : 'No fixes passed yet.'}</p>
-      {flight.findings.map((finding, index) => (
-        <p key={index}>
-          <b>
-            {elapsed(finding.timeS)} · {finding.fix}
-          </b>{' '}
-          {finding.message}
-        </p>
-      ))}
-    </div>
-  );
-}
-
-export function Simulator({ session, onOpen, airport, approach, waypoints }: Props) {
-  const [open, setOpen] = useState(false);
-  const [compact, setCompact] = useState(false);
-  const [start, setStart] = useState<Start>();
+export function Simulator({
+  airport,
+  approach,
+  waypoints,
+  plate
+}: {
+  airport: Airport;
+  approach: SerializedApproach;
+  waypoints: Waypoint[];
+  plate: ApproachPlate | null;
+}) {
+  const [session] = useState(() => new Session());
+  const {
+    loading,
+    update: f,
+    error
+  } = useSyncExternalStore(session.subscribe, session.read, session.read);
+  const [glass, setGlass] = useState(false),
+    [gps, setGps] = useState(true),
+    [replay, setReplay] = useState(false);
   const [transition, setTransition] = useState('');
-  const { loading, update, ended, error } = useSyncExternalStore(
-    session.subscribe,
-    session.read,
-    session.read
-  );
+  const selected = approach.transitions.find(([name]) => name === transition)?.[1];
+  const report = f?.report,
+    tx = f?.transmission;
   useEffect(() => {
-    function onVisibility() {
+    function pause() {
       if (document.hidden) session.send({ type: 'pause' });
     }
-    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', pause);
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
       session.clear();
+      document.removeEventListener('visibilitychange', pause);
     };
   }, [session]);
-  if (!open)
-    return (
-      <button
-        className="sim-launch"
-        onClick={() => {
-          onOpen();
-          setOpen(true);
-        }}
-      >
-        Fly procedure
-      </button>
-    );
-
-  const selected = approach.transitions.find(([name]) => name === transition)?.[1];
-  const active = Boolean(update && !ended && update.guidance);
-  const minimized = compact && active;
-  const reset = () => {
-    if (start) session.start(start);
-  };
   return (
-    <section className="sim-panel" data-compact={minimized} aria-label="Procedure simulator">
-      <div className="sim-row">
-        <strong>
-          {airport.id} · {approach.procedureId}
-        </strong>
-        {update && (
-          <span>
-            {ended ? 'Ended' : update.running ? 'Running' : update.guidance ? 'Paused' : 'Complete'}{' '}
-            {elapsed(update.timeS)}
-          </span>
-        )}
-        {active ? (
-          <button onClick={() => setCompact(!compact)}>{compact ? 'Expand' : 'Minimize'}</button>
-        ) : (
-          <button
-            onClick={() => {
-              session.clear();
-              setOpen(false);
-              setCompact(false);
+    <div className="station">
+      <section className="deck">
+        <div className="sim-row">
+          <strong>
+            {airport.id} / {approach.procedureId}
+          </strong>
+          {f && (
+            <span>
+              {f.running ? 'Running' : report ? 'Ended' : 'Paused'} · {elapsed(f.timeS)}
+            </span>
+          )}
+          {!report && (
+            <div>
+              {['Six-pack', 'Glass'].map((name, i) => (
+                <button
+                  key={name}
+                  aria-pressed={glass === Boolean(i)}
+                  onClick={() => setGlass(Boolean(i))}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {loading && <p>Loading flight…</p>}
+        {!f && !loading && (
+          <form
+            className="brief"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              session.start({
+                lesson: true,
+                refLat: airport.lat,
+                refLon: airport.lon,
+                magVar: airport.magVar,
+                waypoints,
+                transition: selected,
+                finalLegs: approach.finalLegs,
+                altitudeFt: Number(data.get('altitude')),
+                speedKt: Number(data.get('speed'))
+              });
             }}
           >
-            Close
-          </button>
-        )}
-      </div>
-      {loading && <p role="status">Loading flight…</p>}
-      {error && <p role="alert">{error}</p>}
-      {!loading && !update && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            if (transition && !selected) throw new Error('Transition unavailable');
-            const input = {
-              refLat: airport.lat,
-              refLon: airport.lon,
-              magVar: airport.magVar,
-              waypoints,
-              transition: selected,
-              finalLegs: approach.finalLegs,
-              altitudeFt: Number(form.get('altitude')),
-              speedKt: Number(form.get('speed'))
-            };
-            setCompact(false);
-            setStart(input);
-            session.start(input);
-          }}
-        >
-          <p>
-            Practice with the autopilot. Start paused at the first fix and select NAV to follow the
-            course. VS captures the selected altitude.
-          </p>
-          <label>
-            Route
-            <select value={transition} onChange={(event) => setTransition(event.target.value)}>
-              <option value="">Final segment only</option>
+            <small>FLIGHT BRIEFING</small>
+            <h2>Vectors to the {approach.type} approach</h2>
+            <select
+              aria-label="Route"
+              value={transition}
+              onChange={(e) => setTransition(e.target.value)}
+            >
+              <option value="">Final segment</option>
               {approach.transitions.map(([name]) => (
                 <option key={name} value={name}>
                   Via {name} + final
                 </option>
               ))}
             </select>
-          </label>
-          <p className="sim-route">
-            {[...(selected ?? []), ...approach.finalLegs]
-              .map((leg) => leg.waypointName || leg.pathTerminator)
-              .filter((fix, i, all) => all[i - 1] !== fix)
-              .join(' → ')}
-          </p>
-          <div className="sim-fields">
-            <Field
-              label="Start / assigned ft MSL"
-              name="altitude"
-              value={start?.altitudeFt ?? 3000}
-              min={-1000}
-              max={40000}
-            />
-            <Field
-              label="Start speed kt"
-              name="speed"
-              value={start?.speedKt ?? 110}
-              min={60}
-              max={300}
-            />
-          </div>
-          <p>
-            Training only. Starting values are synthetic. Monitor assigned altitude and course. Fix
-            altitudes are for reference only. A deviation over 200 ft or 0.5 NM for five seconds
-            appears in the debrief.
-          </p>
-          <p>
-            Straight IF, TF and CF legs only. No arcs, holds, reversals, glideslope, missed approach
-            or landing. LOC tightens tracking without radio simulation. Flight ends at the last
-            available fix.
-          </p>
-          <button className="sim-apply">Start paused</button>
-        </form>
-      )}
-      {update && (
-        <>
-          <Instruments flight={update} />
-          {active && (
+            <p>
+              {[...(selected ?? []), ...approach.finalLegs]
+                .map((l) => l.waypointName || l.pathTerminator)
+                .join(' → ')}
+            </p>
+            <div className="sim-fields">
+              <Field label="Initial ft MSL" name="altitude" value={3000} min={-1000} max={40000} />
+              <Field label="Speed kt" name="speed" value={110} min={60} max={300} />
+            </div>
+            <p>
+              Acknowledge each simulated ATC call within 15 seconds. Set the autopilot separately
+              within 20 seconds. Pause to review or adjust your controls.
+            </p>
+            <p>
+              Training vectors begin before the first fix. This level exercise ends at the last
+              final fix. Your score covers tracking, altitude, readbacks, compliance and completion.
+            </p>
+            <button className="sim-apply">Start paused</button>
+          </form>
+        )}
+        {f && report && (
+          <>
+            <div className="brief">
+              <small>FLIGHT DEBRIEF</small>
+              <h2>
+                {report.score} / 100 · {report.complete ? 'Complete' : 'Ended early'}
+              </h2>
+              <p>
+                Lateral {report.lateral}/20 · Vertical {report.vertical}/20 · Altitude{' '}
+                {report.altitude}/10 · Readbacks {report.readback}/15 · Compliance{' '}
+                {report.compliance}/15 · Completion {report.complete ? 20 : 0}/20
+              </p>
+              <p>{f.passed.join(' → ') || 'No fixes passed'}</p>
+              <div className="sim-row">
+                <button
+                  onClick={() => {
+                    setReplay(false);
+                    session.clear();
+                  }}
+                >
+                  New flight
+                </button>
+                {plate && (
+                  <button onClick={() => setReplay(!replay)}>
+                    {replay ? 'Hide' : 'Show'} 3D replay
+                  </button>
+                )}
+              </div>
+              {replay && plate && (
+                <Suspense fallback="Loading scene…">
+                  <Replay airport={airport} plate={plate} report={report} />
+                </Suspense>
+              )}
+              <strong>Findings · {f.findings.length}</strong>
+              {f.findings.map((item, i) => (
+                <p key={i}>
+                  {elapsed(item.timeS)} · {item.fix} · {item.message}
+                </p>
+              ))}
+              <strong>Controller log</strong>
+              {report.log.map((t) => (
+                <p key={t.timeS}>
+                  {elapsed(t.timeS)} · {t.message} ·{' '}
+                  {t.acknowledgedS === undefined ? 'No reply' : elapsed(t.acknowledgedS)} ·{' '}
+                  {t.complied && !t.violation ? 'Complied' : 'Unmet'}
+                </p>
+              ))}
+            </div>
+          </>
+        )}
+        {f && !report && (
+          <>
+            {tx && (
+              <div className="radio sim-row">
+                <div>
+                  <small>
+                    ATC · {elapsed(tx.timeS)} {tx.late ? '· LATE' : ''}
+                  </small>
+                  <p>{tx.message}</p>
+                </div>
+                <button
+                  disabled={tx.acknowledgedS !== undefined}
+                  onClick={() => session.send({ type: 'ack', index: f.messageId })}
+                >
+                  {tx.acknowledgedS !== undefined ? 'Read back' : 'Acknowledge'}
+                </button>
+              </div>
+            )}
+            <Instruments flight={f} glass={glass} />
+            <Autopilot session={session} flight={f} />
             <div className="sim-row">
               <button
-                className="sim-primary"
-                onClick={() => session.send({ type: update.running ? 'pause' : 'run' })}
+                className="run"
+                onClick={() => session.send({ type: f.running ? 'pause' : 'run' })}
               >
-                {update.running ? 'Pause' : 'Run'}
+                {f.running ? 'Pause' : 'Run'}
               </button>
               <select
                 aria-label="Playback speed"
-                value={update.rate}
-                onChange={(event) =>
-                  session.send({ type: 'rate', rate: Number(event.target.value) })
-                }
+                value={f.rate}
+                onChange={(e) => session.send({ type: 'rate', rate: Number(e.target.value) })}
               >
-                {RATES.map((rate) => (
-                  <option key={rate} value={rate}>
-                    {rate}×
+                {RATES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}×
                   </option>
                 ))}
               </select>
-              <button onClick={reset}>Reset</button>
-              <button onClick={() => session.send({ type: 'end' })}>End session</button>
+              <button onClick={() => session.send({ type: 'end' })}>End flight</button>
             </div>
+          </>
+        )}
+      </section>
+      <section className="charts">
+        <div className="sim-row">
+          <strong>
+            FAA · {plate?.cycle} / {plate?.plateFile}
+          </strong>
+          {report ? (
+            <span>
+              <b style={{ color: '#ff60bc' }}>━ Procedure</b>　
+              <b style={{ color: '#67aaff' }}>━ Flown</b>
+            </span>
+          ) : (
+            <label>
+              <input type="checkbox" checked={gps} onChange={(e) => setGps(e.target.checked)} /> GPS
+              ownship
+            </label>
           )}
-          <div hidden={minimized}>
-            {active && <Autopilot session={session} flight={update} />}
-            <Debrief flight={update} />
-            {!active && (
-              <div className="sim-row">
-                <button onClick={reset}>Reset</button>
-                <button onClick={session.clear}>New flight</button>
-                {!ended && !update.guidance && (
-                  <button onClick={() => session.send({ type: 'end' })}>End session</button>
-                )}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-    </section>
+        </div>
+        <Plate plate={plate} airport={airport} flight={gps || report ? f : undefined} />
+      </section>
+    </div>
   );
 }
