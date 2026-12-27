@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+# FAA and GitHub downloads sometimes answer 5xx for a moment; retry each
+# request before failing the build.
+curl() {
+  command curl --retry 4 --retry-delay 3 --retry-all-errors "$@"
+}
+
 echo "📥 Downloading FAA data..."
 
 # Data goes in public/ so Next.js serves it statically

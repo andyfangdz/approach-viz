@@ -25,9 +25,31 @@ CI (`.github/workflows/parser-tests.yml`) runs on every push/PR:
 2. `npm run lint`
 3. `npm run typecheck`
 4. `npm run test`
-5. `npx next build` — uses `npx next build` (not `npm run build`) so CI does not trigger the FAA data download that `prepare-data` includes.
+5. `npx next build` — uses `npx next build` (not `npm run build`) so this job does not trigger the FAA data download that `prepare-data` includes.
+
+Separate jobs run alongside it:
+
+- `rust-checks`: `cargo check --workspace` and `cargo test --workspace`.
+- `wasm-artifacts`: `npm run check:wasm` (see [Committed WASM](#committed-wasm)).
+- `app-smoke`: `npm run prepare-data`, `npx next build`, then `npm run test:smoke:app` against the runner's Google Chrome (see [App Smoke](#app-smoke-headless-browser)). Screenshots are uploaded as the `app-smoke-screenshots` artifact.
 
 Runtime integration tests are intentionally excluded from CI (see below).
+
+## Committed WASM
+
+The browser WASM (`packages/approach-viz-core-wasm/`, `public/approach_viz_core_bg.wasm`) and the server WASM (`packages/approach-viz-server-wasm/`) are committed because Vercel builds have no Rust toolchain. `npm run build:wasm` and `npm run build:wasm:server` run `scripts/wasm/build.sh`, which builds with the rustc, wasm-pack, wasm-bindgen CLI and binaryen versions pinned in `scripts/wasm/toolchain.env` (it downloads the wasm-bindgen release binary into `.tmp/wasm-tools/` itself, because a `cargo install` build embeds different metadata) and remaps the cargo home and checkout paths out of panic strings. With those versions a build is byte-for-byte reproducible on any machine, and the script fails loudly when an installed version differs.
+
+`npm run check:wasm` rebuilds both and fails if the result differs from what is committed, so a Rust change cannot ship without its rebuilt WASM. After changing anything the WASM is built from, rebuild both and commit the output. To bump the toolchain, change `toolchain.env`, rebuild, and prove the new build equivalent (run `npm test` and the smoke tests on it), since every byte changes.
+
+## App Smoke (Headless Browser)
+
+`npm run test:smoke:app` starts `next start` on the built app and the local database (`npm run prepare-data` and `npx next build` first; `--base-url <url>` tests a running server instead) and opens three pages in headless Chromium on SwiftShader WebGL:
+
+1. `/KSBS/R32-Z`: the selectors and minimums must show the approach, and the canvas must show the final (`#00ff88`) and missed (`#ff4444`) path tubes over terrain.
+2. `/?view=tracon-2d&tracon=N90`: the STARS DCB and system status area (`N90`) must appear, and the scope must draw its rings and video maps.
+3. The same scope switched to 3D with the `VIEW 3D` button: the URL must change to `view=tracon-3d`, and at least half of the 2D scope's gray map pixels must move (moving traffic alone moves about an eighth).
+
+Pixel counts come from screenshots with every DOM overlay hidden. Any uncaught page error, any `console.error` (worker, WASM and shader failures are logged that way), any same-origin error response or failed request fails the run; `/_vercel/` requests are ignored because only Vercel serves them. Traffic and weather are live, so their routes' 5xx answers and third-party errors are printed as warnings. Screenshots go to `.tmp/app-smoke/` (`--out <dir>`). The driver uses `playwright-core` (no bundled browser) for locators and clicks, and finds Chromium like the volume smoke below (`--chromium`, `APPROACHVIZ_CHROMIUM_PATH`, then `PATH`).
 
 ## Raymarch Volume GPU Smoke (Local Browser)
 

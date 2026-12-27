@@ -25,9 +25,11 @@
     "dev": "npm run build:sw && { [ -f data/approach-viz.sqlite ] || npm run prepare-data; } && node scripts/dev-with-ddtrace.mjs",
     "build": "npm run build:sw && npm run prepare-data && next build",
     "start": "next start",
-    "build:wasm": "PATH=$HOME/.cargo/bin:$PATH wasm-pack build crates/approach-viz-core --target web --out-dir ../../packages/approach-viz-core-wasm -- --features wasm && cp packages/approach-viz-core-wasm/approach_viz_core_bg.wasm public/approach_viz_core_bg.wasm",
-    "build:wasm:server": "PATH=$HOME/.cargo/bin:$PATH CARGO_PROFILE_RELEASE_DEBUG=0 wasm-pack build crates/approach-viz-server-wasm --target web --no-pack --out-dir ../../packages/approach-viz-server-wasm && rm -f packages/approach-viz-server-wasm/.gitignore",
+    "build:wasm": "bash scripts/wasm/build.sh core",
+    "build:wasm:server": "bash scripts/wasm/build.sh server",
+    "check:wasm": "bash scripts/wasm/check-committed.sh",
     "test:smoke:volume": "node --import tsx scripts/volume-smoke/run.ts",
+    "test:smoke:app": "node --import tsx scripts/app-smoke/run.ts",
     "codegen:flatbuffers": "bash scripts/install-flatc.sh && tools/flatc --rust -o crates/approach-viz-core/src/generated/ schemas/*.fbs"
   },
   "keywords": [
@@ -69,6 +71,7 @@
     "eslint": "^9.39.1",
     "oxlint": "^1.78.0",
     "oxlint-plugin-anti-slop": "git+https://github.com/dmmulroy/anti-slop.git#446268e5d15baa968eaec669ff65358d36ae6259",
+    "playwright-core": "1.63.0",
     "prettier": "^3.8.1",
     "tsx": "^4.20.0",
     "typescript": "^5.9.3",
