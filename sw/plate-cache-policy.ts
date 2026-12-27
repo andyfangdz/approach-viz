@@ -1,3 +1,4 @@
+import { normalizeDtppCycle } from '../lib/dtpp-cycle';
 export const PLATE_CACHE_PREFIX = 'approach-viz-faa-plates-cycle-';
 
 export interface PlateRequestCachePlan {
@@ -92,12 +93,6 @@ async function openPinnedCache(
   };
 }
 
-export function normalizeDtppCycle(rawCycle: string | null | undefined): string | null {
-  const digits = String(rawCycle || '').replace(/[^\d]/g, '');
-  if (digits.length < 4) return null;
-  return digits.slice(0, 4);
-}
-
 /**
  * Selects the cache for a plate request without granting that request authority
  * to evict any other cycle. The request cycle may belong to a preserved
@@ -169,3 +164,5 @@ export async function cleanupObsoletePlateCaches(
     );
   });
 }
+
+export { normalizeDtppCycle };

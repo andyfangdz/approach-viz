@@ -11,8 +11,6 @@ import {
   sceneWaypointsToMap,
   type SelectOption
 } from '@/app/app-client-utils';
-import { Simulator } from './simulator/Simulator';
-import { Session } from './simulator/session';
 import { HeaderControls } from '@/app/app-client/HeaderControls';
 import { HelpPanel } from '@/app/app-client/HelpPanel';
 import { InfoPanel } from '@/app/app-client/InfoPanel';
@@ -340,7 +338,6 @@ export function AppClient({
     selectedApproachOption?.source === 'cifp' &&
     airport?.id === selectedAirport &&
     sceneData.currentApproach?.procedureId === selectedApproach;
-  const simulator = useMemo(() => (canSimulate ? new Session() : null), [canSimulate, sceneData]);
 
   const hasApproachPlate = Boolean(sceneData.approachPlate);
   const activeErrorMessage =
@@ -504,7 +501,6 @@ export function AppClient({
             <div className="loading">No airport data available</div>
           ) : (
             <SceneCanvas
-              simulator={simulator}
               airport={airport}
               sceneData={sceneData}
               contextApproach={contextApproach}
@@ -644,17 +640,13 @@ export function AppClient({
           currentApproach={sceneData.currentApproach}
         />
 
-        {simulator && airport && sceneData.currentApproach && (
-          <Simulator
-            key={`${airport.id}:${selectedApproach}`}
-            session={simulator}
-            onOpen={() => {
-              if (isMobileViewport()) setSelectorsCollapsed(true);
-            }}
-            airport={airport}
-            approach={sceneData.currentApproach}
-            waypoints={sceneData.waypoints}
-          />
+        {canSimulate && (
+          <a
+            className="sim-launch"
+            href={`/simulator?airport=${encodeURIComponent(selectedAirport)}&procedure=${encodeURIComponent(selectedApproach)}`}
+          >
+            Fly procedure
+          </a>
         )}
 
         <InfoPanel

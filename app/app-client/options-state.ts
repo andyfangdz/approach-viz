@@ -69,6 +69,13 @@ import type {
 } from '@/app/app-client/types';
 
 export interface OptionsState {
+  simulator: {
+    glass: boolean;
+    dg: boolean;
+    narrow: boolean;
+    gpsInstalled: boolean;
+    unit: 'Kap140' | 'Gfc500';
+  };
   verticalScale: number;
   terrainRadiusNm: number;
   flattenBathymetry: boolean;
@@ -99,6 +106,7 @@ export interface OptionsState {
 }
 
 export const DEFAULT_OPTIONS: OptionsState = {
+  simulator: { glass: false, dg: true, narrow: false, gpsInstalled: true, unit: 'Kap140' },
   verticalScale: DEFAULT_VERTICAL_SCALE,
   terrainRadiusNm: DEFAULT_TERRAIN_RADIUS_NM,
   flattenBathymetry: true,
@@ -132,6 +140,16 @@ export function restoreOptions(raw: string | null, search: string): OptionsState
   if (raw) {
     const parsed = parseJsonValue(raw);
     if (isJsonObject(parsed)) {
+      if (isJsonObject(parsed.simulator)) {
+        const { glass, dg, narrow, gpsInstalled, unit } = parsed.simulator;
+        options.simulator = {
+          glass: glass === true,
+          dg: dg !== false,
+          narrow: narrow === true,
+          gpsInstalled: gpsInstalled !== false,
+          unit: unit === 'Gfc500' ? 'Gfc500' : 'Kap140'
+        };
+      }
       if (isFiniteNumber(parsed.verticalScale)) {
         options.verticalScale = clampValue(parsed.verticalScale, 1, 15, DEFAULT_VERTICAL_SCALE);
       }

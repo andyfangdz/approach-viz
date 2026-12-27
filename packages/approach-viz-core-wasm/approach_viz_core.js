@@ -12,6 +12,12 @@ export class ProcedureFlight {
         wasm.__wbg_procedureflight_free(ptr, 0);
     }
     /**
+     * @param {number} index
+     */
+    acknowledge(index) {
+        wasm.procedureflight_acknowledge(this.__wbg_ptr, index);
+    }
+    /**
      * @param {any} controls
      */
     apply(controls) {
@@ -19,6 +25,38 @@ export class ProcedureFlight {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * @param {any} action
+     */
+    control(action) {
+        const ret = wasm.procedureflight_control(this.__wbg_ptr, action);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {any} unit
+     * @param {string} approach
+     */
+    install(unit, approach) {
+        const ptr0 = passStringToWasm0(approach, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.procedureflight_install(this.__wbg_ptr, unit, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {any} input
+     * @returns {any}
+     */
+    static missedClimb(input) {
+        const ret = wasm.procedureflight_missedClimb(input);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * @param {any} input
@@ -37,6 +75,16 @@ export class ProcedureFlight {
     /**
      * @returns {any}
      */
+    report() {
+        const ret = wasm.procedureflight_report(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {any}
+     */
     snapshot() {
         const ret = wasm.procedureflight_snapshot(this.__wbg_ptr);
         if (ret[2]) {
@@ -49,6 +97,19 @@ export class ProcedureFlight {
      */
     step() {
         const ret = wasm.procedureflight_step(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    toga() {
+        const ret = wasm.procedureflight_toga(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @returns {boolean}
+     */
+    get waitingToga() {
+        const ret = wasm.procedureflight_waitingToga(this.__wbg_ptr);
         return ret !== 0;
     }
 }
@@ -342,6 +403,12 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
+        __wbg___wbindgen_bigint_get_as_i64_578010f8442e0319: function(arg0, arg1) {
+            const v = arg1;
+            const ret = typeof(v) === 'bigint' ? v : undefined;
+            getDataViewMemory0().setBigInt64(arg0 + 8 * 1, isLikeNone(ret) ? BigInt(0) : ret, true);
+            getDataViewMemory0().setInt32(arg0 + 4 * 0, !isLikeNone(ret), true);
+        },
         __wbg___wbindgen_boolean_get_18c4ed9422296fff: function(arg0) {
             const v = arg0;
             const ret = typeof(v) === 'boolean' ? v : undefined;
@@ -356,6 +423,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_in_1064a108f4d18b9e: function(arg0, arg1) {
             const ret = arg0 in arg1;
+            return ret;
+        },
+        __wbg___wbindgen_is_bigint_a157f0734ca85901: function(arg0) {
+            const ret = typeof(arg0) === 'bigint';
             return ret;
         },
         __wbg___wbindgen_is_function_d633e708baf0d146: function(arg0) {
@@ -373,6 +444,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_undefined_c18285b9fc34cb7d: function(arg0) {
             const ret = arg0 === undefined;
+            return ret;
+        },
+        __wbg___wbindgen_jsval_eq_a6afb59d8c5e78d6: function(arg0, arg1) {
+            const ret = arg0 === arg1;
             return ret;
         },
         __wbg___wbindgen_jsval_loose_eq_1562ceb9af84e990: function(arg0, arg1) {
@@ -428,6 +503,16 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof ArrayBuffer;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Map_9df16bf25ceb4ecb: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Map;
             } catch (_) {
                 result = false;
             }
@@ -534,9 +619,19 @@ function __wbg_get_imports() {
             const ret = arg0;
             return ret;
         },
-        __wbindgen_cast_0000000000000002: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000002: function(arg0) {
+            // Cast intrinsic for `I64 -> Externref`.
+            const ret = arg0;
+            return ret;
+        },
+        __wbindgen_cast_0000000000000003: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
+            return ret;
+        },
+        __wbindgen_cast_0000000000000004: function(arg0) {
+            // Cast intrinsic for `U64 -> Externref`.
+            const ret = BigInt.asUintN(64, arg0);
             return ret;
         },
         __wbindgen_init_externref_table: function() {

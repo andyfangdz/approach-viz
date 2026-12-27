@@ -1,4 +1,10 @@
-import type { Airport, ApproachLeg, RunwayThreshold, Waypoint } from '@/lib/cifp/parser';
+import type {
+  Airport,
+  ApproachLeg,
+  NavStation,
+  RunwayThreshold,
+  Waypoint
+} from '@/lib/cifp/parser';
 
 export interface AirspaceFeature {
   type: string;
@@ -29,6 +35,10 @@ export interface ObstaclesPayload {
 }
 
 export interface SerializedApproach {
+  tchFt?: number;
+  station?: NavStation;
+  chartName?: string;
+  minima?: string[];
   airportId: string;
   procedureId: string;
   type: string;

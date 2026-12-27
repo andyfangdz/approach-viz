@@ -33,8 +33,7 @@ interface State {
   error?: string;
 }
 
-// The panel and the R3F marker subscribe directly. Scene selection and the rest
-// of the canvas don't need to render for each instrument sample.
+// Poll only while running. Release a completed flight after receiving its report.
 export class Session {
   private client?: Client;
   private request = 0;
@@ -100,6 +99,7 @@ export class Session {
     try {
       const update = await reply;
       if (request !== this.request) return;
+      ended ||= Boolean(update.report);
       if (ended) this.dispose();
       this.publish({ update, ended });
       if (update.running && !ended) {

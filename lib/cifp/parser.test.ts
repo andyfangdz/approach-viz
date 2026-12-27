@@ -278,3 +278,94 @@ test('airspace records cannot supply procedure legs', () => {
   const airspace = fixtureContent.replaceAll('SUSAP KTEB', 'SUSAU KTEB');
   assert.equal(parseCIFP(airspace).approaches.has('KTEB'), false);
 });
+
+test('keeps both between bounds and rejects missing, malformed or reversed bounds', () => {
+  const record =
+    'SCANP PABTPAFS02   AJEVUM 020BTT  PAD 0V       TF                                 B 0600004500                      0 DS   061572201';
+  const leg = parseCIFP(record).approaches.get('PABT')?.[0].transitions.get('JEVUM')?.[0];
+  assert.equal(leg?.altitudeConstraint, 'between');
+  assert.equal(leg.altitude, 6000);
+  assert.equal(leg.altitudeLower, 4500);
+  for (const invalid of ['     ', '04A00', '07500']) {
+    assert.throws(() => parseCIFP(record.replace('04500', invalid)), /altitude/);
+  }
+});
+
+test('distinguishes the MAP from the missed climb and reads the signed crossing altitude and angle', () => {
+  const [map, climb] = getApproach('KTEB', 'R06-Y').missedLegs;
+  assert.equal(map.isMap, true);
+  assert.equal(map.verticalAngleDeg, 3);
+  assert.equal(map.altitude, 58);
+  assert.equal(climb.isMap, false);
+  const line =
+    'SUSAP KCLRK2FR08   R      030RW08 K2PG0GY M 031TF                                   -0145             -304          B PS   517082406';
+  const below = parseCIFP(line).approaches.get('KCLR')?.[0].missedLegs[0];
+  assert.equal(below?.altitude, -145);
+  assert.equal(below.altitudeConstraint, 'at');
+  assert.equal(below.verticalAngleDeg, 3.04);
+  assert.throws(() => parseCIFP(line.replace('-304', '-3x4')), /vertical angle/);
+});
+
+test('a PN missed-approach beacon resolves in its own airport namespace', () => {
+  const row =
+    'SUSAPNKBRDK3 BR    K3002510HO W N46272383W094012075                       E0030           NARLAREW                         588612108';
+  const beacon = parseCIFP(row).waypoints.get('KBRD_BR');
+  assert.equal(beacon?.type, 'terminal');
+  assert.equal(beacon.name, 'LAREW');
+  assert.ok(beacon.lat > 46 && beacon.lat < 47);
+});
+
+test('regional DB identifiers resolve the named beacon even when a different JN appears first', () => {
+  const data = parseCIFP(
+    [
+      'SUSADB       JN    K5003650HOLW N40105132W085191554                       W0030           NARBALLL                         270371709',
+      'SUSADB       JN    K7002630HOMW N35283000W078253103                       W0090           NARJURLY                         270382208',
+      'SUSAP KJNXK7FI03-Z I      050JN   K7DB0NY  R   DF                                 + 01800                           0 NS   320551711'
+    ].join('\n')
+  );
+  const id = data.approaches.get('KJNX')?.[0].finalLegs[0].waypointId;
+  assert.ok(id);
+  assert.equal(data.waypoints.get(id)?.name, 'JURLY');
+});
+
+test('missed restrictions reject unknown descriptors and keep dangling signs for flight validation', () => {
+  const records = fixtureContent
+    .split('\n')
+    .filter((line) => line.includes('KTEBK6FR06-Y R'))
+    .join('\n');
+  for (const field of ['X 02000', '- 0200001000']) {
+    assert.throws(
+      () => parseCIFP(records.replace('- 02000', field)),
+      /Ambiguous missed altitude.*KTEB R06-Y 50/
+    );
+  }
+  const legs = parseCIFP(records.replace('- 02000', '+      ')).approaches.get('KTEB')?.[0]
+    .missedLegs;
+  assert.equal(legs?.[2].altitude, undefined);
+  assert.equal(legs?.[2].altitudeConstraint, '+');
+});
+
+test('NASR matches the serviced airport and excludes UHF and NAV-band ATIS', async () => {
+  const { airportChannels } = await import('./radios');
+  const airports = 'EFF_DATE,ARPT_ID,ICAO_ID\n2026/12/24,TEB,KTEB';
+  const rows =
+    'EFF_DATE,SERVICED_FACILITY,FREQ,FREQ_USE,SECTORIZATION,TOWER_OR_COMM_CALL,PRIMARY_APPROACH_RADIO_CALL\n' +
+    ['127.6,APCH/P', '379.9,APCH/P DEP/P', '119.5,LCL/P', '114.2,D-ATIS', '132.85,D-ATIS']
+      .map((entry) => '2026/12/24,TEB,' + entry + ',,TETERBORO,NEWARK')
+      .join('\n');
+  assert.deepEqual(
+    airportChannels(airports, rows, '261224')
+      .get('KTEB')
+      ?.map((c) => [c.name, c.khz]),
+    [
+      ['NEWARK', 127600],
+      ['TETERBORO', 119500],
+      ['TETERBORO', 132850]
+    ]
+  );
+  assert.throws(() => airportChannels(airports, rows, '261126'), /cycles/);
+  assert.throws(
+    () => airportChannels(airports, rows.replace('127.6', '127X6'), '261224'),
+    /frequency/
+  );
+});

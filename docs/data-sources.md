@@ -10,6 +10,12 @@ External data feeds and their ingestion paths.
 - `build-db` uses a historical fixture only when the same airport/procedure ID is absent from the current CIFP, so a current FAA record always wins. Each fixture includes hashes of its exact captured procedure JSON and waypoint rows plus preserved plate metadata; fixture loading validates the PDF byte count, SHA-256, PDF header, and `/GPTS` + `/LPTS` markers.
 - Historical fallback rows are stored in `approaches` with `source = historical`, their captured `source_cycle`, and approach-specific preserved waypoint JSON. Scene payloads expose that provenance. Historical geometry is not matched to current minimums, missed-instruction, vertical-profile, or live plate metadata; an exact airport/procedure/source-cycle fixture lookup supplies only its preserved historical plate metadata.
 
+## Simulator radios
+
+`download-data` fetches the APT and FRQ CSV archives from the [FAA 28-day NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) for the CIFP effective date. `lib/cifp/radios.ts` uses `csv-parse` to join `APT_BASE.csv` airport IDs and ICAO identifiers to the serviced facilities in `FRQ.csv`. Missing inputs, invalid headers and mismatched cycles fail database generation. `com_channels` retains primary VHF approach (APCH/P), local control (LCL/P), ATIS and D-ATIS records, including sector text and radio call names.
+
+`nav_stations` stores CIFP localizer and VOR facilities with integer kHz, station variation, beam width, glideslope data and VOR service class as applicable. Rebuild with `npm run prepare-data` when upgrading. See [receiver selection and service limits](procedure-simulator.md#guidance-and-limits).
+
 ## Airspace Overlays
 
 - Source: `drnic/faa-airspace-data` GitHub repository (`class_b`, `class_c`, `class_d` GeoJSON).
@@ -41,6 +47,7 @@ External data feeds and their ingestion paths.
 ## FAA Approach Plates (PDF)
 
 - Live source: `aeronav.faa.gov/d-tpp/<cycle>/<plate_file>`.
+- `lib/dtpp-cycle.ts` resolves YYMMDD AIRAC effective dates to ordinal YYCC directories (261224 → 2613) for database plate matches, the proxy and service-worker caches. Already numbered directories are preserved.
 - Preserved historical source: exact geo-referenced PDF bytes in `fixtures/historical-approaches/plates/`, identified and hash-validated by the adjacent schema-v2 historical fixtures and explicitly included in Next server output tracing. The clients continue extracting `/GPTS` and `/LPTS` from those real PDF bytes; no georeference coordinates are copied into JSON.
 - Served through same-origin route `app/api/faa-plate/route.ts` to avoid browser CORS. Exact preserved cycle/filename keys are resolved locally before the route attempts a live FAA fetch.
 - The proxy returns a strong `ETag` computed as `"sha256-<hex>"` over the served PDF bytes (not the upstream CDN's validator, which varies by edge), forwards `Last-Modified`, and answers a weak-comparison `If-None-Match` match with `304 Not Modified` so revalidation does not re-send the full plate.

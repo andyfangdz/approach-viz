@@ -1,3 +1,4 @@
+import { normalizeDtppCycle } from '@/lib/dtpp-cycle';
 import { findPreservedHistoricalApproachPlate } from '@/lib/cifp/historical-approaches';
 import type { ApproachOption, SceneData } from '@/lib/types';
 import type { ExternalApproach } from './types';
@@ -22,8 +23,10 @@ export function deriveApproachPlate(
     return null;
   }
 
+  const directory = normalizeDtppCycle(cycle);
+  if (!directory) throw new Error('Invalid d-TPP cycle ' + cycle);
   return {
-    cycle,
+    cycle: directory,
     plateFile
   };
 }

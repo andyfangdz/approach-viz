@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+  <defs>
+    <linearGradient id="rubber" x2=".4" y2="1">
+      <stop stop-color="#525459"/>
+      <stop offset=".52" stop-color="#333438"/>
+      <stop offset="1" stop-color="#222225"/>
+    </linearGradient>
+    <linearGradient id="lip" x2=".3" y2="1">
+      <stop stop-color="#b8b9ba"/>
+      <stop offset=".28" stop-color="#5a5c61"/>
+      <stop offset=".8" stop-color="#18181b"/>
+      <stop offset="1" stop-color="#0d0d0f"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#rubber)" stroke="url(#lip)" stroke-width="2.5" stroke-linejoin="round">
+    <!-- Three large finger recesses on heading, eight shallow flutes on altitude. -->
+    <path d="M29 7 Q50 29 71 7 A48 48 0 0 1 98 56 Q68 63 64 96 A48 48 0 0 1 36 96 Q32 63 2 56 A48 48 0 0 1 29 7Z"/>
+    <path transform="translate(100)" d="M40 3 Q50 10 60 3 A48 48 0 0 1 76 10 Q78 22 90 24 A48 48 0 0 1 97 40 Q90 50 97 60 A48 48 0 0 1 90 76 Q78 78 76 90 A48 48 0 0 1 60 97 Q50 90 40 97 A48 48 0 0 1 24 90 Q22 78 10 76 A48 48 0 0 1 3 60 Q10 50 3 40 A48 48 0 0 1 10 24 Q22 22 24 10 A48 48 0 0 1 40 3Z"/>
+  </g>
+</svg>

@@ -1,3 +1,4 @@
+import { normalizeDtppCycle } from '@/lib/dtpp-cycle';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { loadPreservedHistoricalPlate } from '@/lib/cifp/historical-approaches';
@@ -8,12 +9,6 @@ const PLATE_CACHE_CONTROL = 'public, max-age=43200, stale-while-revalidate=86400
 const PLATE_FETCH_TIMEOUT_MS = 15_000;
 /** d-TPP plates are single-procedure PDFs (~250 KB); this only bounds pathological responses. */
 const MAX_PLATE_BYTES = 16 * 1024 * 1024;
-
-function normalizeCycleDir(rawCycle: string | null): string | null {
-  const digits = (rawCycle || '').replace(/[^\d]/g, '');
-  if (digits.length < 4) return null;
-  return digits.slice(0, 4);
-}
 
 function normalizePlateFile(rawPlateFile: string | null): string | null {
   const normalized = (rawPlateFile || '').trim().toUpperCase();
@@ -108,7 +103,7 @@ function plateResponse(
 }
 
 export async function GET(request: NextRequest) {
-  const cycleDir = normalizeCycleDir(request.nextUrl.searchParams.get('cycle'));
+  const cycleDir = normalizeDtppCycle(request.nextUrl.searchParams.get('cycle'));
   const plateFile = normalizePlateFile(request.nextUrl.searchParams.get('file'));
 
   if (!cycleDir || !plateFile) {

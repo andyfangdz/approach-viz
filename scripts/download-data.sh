@@ -93,6 +93,22 @@ rm "/tmp/cifp.zip"
 echo "$CIFP_CYCLE" > "$CIFP_DIR/cycle.txt"
 echo "✅ CIFP data downloaded ($(wc -c < "$CIFP_DIR/FAACIFP18" | tr -d ' ') bytes, cycle $CIFP_CYCLE)"
 
+# NASR publishes separate APT and FRQ CSV archives on the CIFP effective date.
+nasr_date="$(node -e '
+  const [,yy,mm,dd] = process.argv[1].match(/^(\d{2})(\d{2})(\d{2})$/);
+  const month = new Date(Date.UTC(2000+Number(yy), Number(mm)-1)).toLocaleString("en-US",{month:"short",timeZone:"UTC"});
+  console.log(dd+"_"+month+"_20"+yy);
+' "$CIFP_CYCLE")"
+mkdir -p "$DATA_DIR/nasr"
+for group in APT FRQ; do
+  archive="$DATA_DIR/nasr/$group.zip"
+  curl -fsSL "https://nfdc.faa.gov/webContent/28DaySub/extra/${nasr_date}_${group}_CSV.zip" -o "$archive"
+  file="$group.csv"
+  if [[ "$group" == APT ]]; then file=APT_BASE.csv; fi
+  unzip -oj "$archive" "$file" -d "$DATA_DIR/nasr"
+  rm "$archive"
+done
+
 # ── Step 3: Download airspace overlays ───────────────────────────────────────
 # Pinned to a specific commit so upstream force-pushes/deletions cannot
 # silently change or break the airspace data.

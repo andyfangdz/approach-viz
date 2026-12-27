@@ -3,7 +3,7 @@ import { ProcedureFlight } from '../../packages/approach-viz-core-wasm/approach_
 import { ensureWasm } from '@/app/scene/shared/wasm-loader';
 import { Playback, type Command, type Instruments, type Start, type Update } from './flight';
 
-class FlightWorker {
+export class FlightWorker {
   private flight?: ProcedureFlight;
   private timer?: ReturnType<typeof setInterval>;
   private inputError?: string;
@@ -16,6 +16,8 @@ class FlightWorker {
     await ensureWasm();
     try {
       this.flight = new ProcedureFlight(input, input.altitudeFt, input.speedKt);
+      if (input.controller) this.flight.install(input.controller.unit, input.controller.approach);
+      if (input.dg) this.flight.control({ Dg: true });
     } catch (error) {
       throw new Error(String(error));
     }
@@ -38,9 +40,10 @@ class FlightWorker {
         if (!this.playback.running) this.stopTimer();
       }, 50);
     }
-    if (command.type === 'apply' && !this.playback.completed) {
+    if ((command.type === 'control' || command.type === 'toga') && !this.playback.completed) {
       try {
-        flight.apply(command.controls);
+        if (command.type === 'toga') flight.toga();
+        else flight.control(command.action);
         this.inputError = undefined;
       } catch (error) {
         // Validation errors are thrown as strings by the binding. Traps are fatal.
@@ -48,7 +51,9 @@ class FlightWorker {
         this.inputError = String(error);
       }
     }
+    if (command.type === 'ack' && !this.playback.completed) flight.acknowledge(command.index);
     const snapshot: Instruments & { pose: number[] } = flight.snapshot();
+    if (command.type === 'end' || this.playback.completed) snapshot.report = flight.report();
     const pose = new Float64Array(snapshot.pose);
     const update = {
       ...snapshot,
@@ -65,5 +70,5 @@ class FlightWorker {
   }
 }
 
-export type { FlightWorker };
-Comlink.expose(new FlightWorker());
+// Node exercises the same command handler against the shipped WASM.
+if ('WorkerGlobalScope' in globalThis) Comlink.expose(new FlightWorker());

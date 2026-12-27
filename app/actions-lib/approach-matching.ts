@@ -27,7 +27,7 @@ function parseProcedureRunway(runway: string): ProcedureRunway {
 }
 
 function parseApproachNameVariant(name: string): string {
-  const match = name.toUpperCase().match(/\b([XYZ])\s+RWY\b/);
+  const match = name.toUpperCase().match(/\b([A-Z])\s+(?:OR\b|RWY\b)/);
   return match ? match[1] : '';
 }
 
@@ -132,7 +132,8 @@ function buildExternalProcedureId(
   const prefix = approachTypeToProcedurePrefix(inferredType);
   const circlingSuffix = parseApproachCirclingSuffix(externalApproach.name);
   const runwayKey = normalizeRunwayKey(externalApproach.runway ?? externalApproach.name);
-  const variant = parseApproachNameVariant(externalApproach.name);
+  // Preserve external-only selector IDs across changes in chart matching.
+  const variant = externalApproach.name.toUpperCase().match(/\b([XYZ])\s+RWY\b/)?.[1] ?? '';
 
   let candidate = '';
   if (circlingSuffix) {
@@ -171,17 +172,20 @@ function getTypeMatchScore(
 
   if (current.includes('RNAV/RNP') || current.includes('RNP')) {
     if (hasExternalToken('RNAV/RNP', 'RNP')) return 5;
-    if (hasExternalToken('RNAV', 'GPS')) return 3;
     return 0;
   }
-  if (current === 'RNAV' || current === 'GPS') return hasExternalToken('RNAV', 'GPS') ? 4 : 0;
+  if (current === 'RNAV' || current === 'GPS')
+    return !hasExternalToken('RNP') && hasExternalToken('RNAV', 'GPS') ? 4 : 0;
   if (current === 'ILS') return hasExternalToken('ILS') ? 4 : 0;
   if (current === 'LOC/BC') {
-    if (hasExternalToken('LOC/BC', 'LOCALIZER BACK COURSE', 'BACK COURSE')) return 5;
-    if (hasExternalToken('LOC', 'LOCALIZER')) return 2;
+    if (hasExternalToken('LOC BC', 'LOC/DME BC', 'LOC/BC', 'LOCALIZER BACK COURSE', 'BACK COURSE'))
+      return 5;
     return 0;
   }
-  if (current === 'LOC') return hasExternalToken('LOC', 'LOCALIZER') ? 4 : 0;
+  if (current === 'LOC')
+    return !hasExternalToken(' BC', 'BACK COURSE', 'LOC/BC') && hasExternalToken('LOC', 'LOCALIZER')
+      ? 4
+      : 0;
   if (current === 'LDA/DME') {
     if (hasExternalToken('LDA') && hasExternalToken('DME')) return 5;
     if (hasExternalToken('LDA')) return 4;
@@ -214,7 +218,10 @@ function resolveExternalApproach(
       `${approach.procedureId} ${approach.runway}`
     );
     const circlingCandidates = airportApproaches.filter(
-      (candidate) => normalizeRunwayKey(candidate.runway ?? candidate.name) === null
+      (candidate) =>
+        normalizeRunwayKey(candidate.runway ?? candidate.name) === null &&
+        getTypeMatchScore(approach.type, candidate) > 0 &&
+        (!circlingSuffix || parseApproachCirclingSuffix(candidate.name) === circlingSuffix)
     );
     if (circlingCandidates.length === 0) return null;
 
@@ -238,9 +245,19 @@ function resolveExternalApproach(
     return scored[0] && scored[0].score > 0 ? scored[0].candidate : null;
   }
 
-  const runwayCandidates = airportApproaches.filter(
-    (candidate) => normalizeRunwayKey(candidate.runway ?? candidate.name) === runwayKey
-  );
+  // Ranking may break ties among charts for the same procedure. Never
+  // borrow a different variant's plate, TCH or service levels.
+  const runwayCandidates = airportApproaches.filter((candidate) => {
+    const shared = candidate.name.match(/\bRWY (\d{2})([LRC])\/([LRC])\b/);
+    if (
+      (normalizeRunwayKey(candidate.runway ?? candidate.name) !== runwayKey &&
+        (!shared || shared[1] + shared[3] !== runwayKey)) ||
+      !getTypeMatchScore(approach.type, candidate)
+    )
+      return false;
+    const letters = [...candidate.name.toUpperCase().matchAll(/\b([A-Z])\s+(?:OR\b|RWY\b)/g)];
+    return !variant || letters.some((m) => m[1] === variant);
+  });
 
   if (runwayCandidates.length === 0) return null;
 
