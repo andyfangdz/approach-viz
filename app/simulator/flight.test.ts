@@ -9,6 +9,8 @@ import {
   initSync,
   ProcedureFlight
 } from '../../packages/approach-viz-core-wasm/approach_viz_core.js';
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
+import { airAngle, speeds } from './instruments/scales';
 import { Playback, type Start, type Update, type Instruments, type Report } from './flight';
 import { Session } from './session';
 import { plateProjection } from './projection';
@@ -44,6 +46,27 @@ function initial(): Update {
     flight.free();
   }
 }
+
+test('172S ASI and shipped aircraft agree on units, limits and climb performance', () => {
+  assert.deepEqual(speeds, { vso: 40, vs1: 48, vfe: 85, vfe10: 110, vno: 129, vne: 163 });
+  assert.equal(airAngle(40), 30);
+  assert.ok(Math.abs(airAngle(163) - 270) < 2);
+  assert.equal(airAngle(200), 318);
+  const input = procedure();
+  assert.throws(() => new ProcedureFlight(input, 8000, 163), /Airspeed/);
+  const flight = new ProcedureFlight(input, 8000, 72);
+  try {
+    const start: Instruments = flight.snapshot();
+    assert.ok(start.tasKt > start.speedKt && start.maxKias < speeds.vno);
+    const controls = { ...start.controls, vertical: 'VS', altitudeFt: 9000 };
+    assert.throws(() => flight.apply({ ...controls, vsFpm: 411 }), /Climb limited/);
+    flight.apply({ ...controls, vsFpm: 410 });
+    flight.step();
+    assert.equal(flight.snapshot().vsFpm, 410);
+  } finally {
+    flight.free();
+  }
+});
 
 test('the public WASM sequences the KTEB final, removes guidance and completes exactly once', () => {
   assert.deepEqual(
@@ -231,13 +254,17 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
   assert.ok(missedLegs);
   assert.equal(missedLegs[0].thresholdElevationFt, 5);
   const input = { ...procedure(), missedLegs, flyMissed: true };
-  const missing = new ProcedureFlight(input, 2000, 110);
+  const missing = new ProcedureFlight(input, 2000, aircraft.approachKias);
   try {
     assert.throws(() => missing.apply({ ...missing.snapshot().controls, vertical: 'GS' }), /TCH/);
   } finally {
     missing.free();
   }
-  const flight = new ProcedureFlight({ ...input, tchFt: 53, lesson: true }, 2000, 110);
+  const flight = new ProcedureFlight(
+    { ...input, tchFt: 53, lesson: true },
+    2000,
+    aircraft.approachKias
+  );
   try {
     assert.throws(() => flight.toga(), /MAP/);
     const initial = flight.snapshot().controls;
@@ -258,6 +285,7 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
         assert.ok(Math.abs(state.altitudeFt - 58) < 20);
         flight.acknowledge(3);
         flight.toga();
+        assert.equal(flight.snapshot().controls.speedKt, 74);
       }
       if (state.guidance?.kind === 'HM') entered = true;
     }
@@ -330,7 +358,7 @@ function ktebIls() {
 test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', () => {
   const input = ktebIls();
   for (const bust of [false, true]) {
-    const flight = new ProcedureFlight(input, 2000, 110);
+    const flight = new ProcedureFlight(input, 2000, aircraft.approachKias);
     try {
       const initial = flight.snapshot().controls;
       flight.acknowledge(0);
@@ -404,7 +432,7 @@ test('KAP panel keys and rotary events cross the shipped WASM boundary', () => {
     for (const label of ['AP', 'HDG', 'NAV', 'APR', 'REV', 'ALT', 'UP', 'DN', 'ARM', 'BARO'])
       assert.ok(markup.includes('>' + label + '<'));
     assert.doesNotMatch(markup, />IAS<|>VS<|>VNAV</);
-    assert.match(markup, /Power · kt/);
+    assert.match(markup, /Power · KIAS/);
     flight.control('BARO');
     flight.control({ TurnAltitude: 1 });
     assert.match(face(flight), /29.93/);
@@ -421,7 +449,8 @@ test('KAP panel keys and rotary events cross the shipped WASM boundary', () => {
     assert.equal(snapshot.controls.vsFpm, -100);
     assert.match(face(flight), /ALT ARM/);
     assert.throws(() => flight.control('IAS'), /Unsupported/);
-    assert.throws(() => flight.control({ Power: 500 }), /Airspeed/);
+    assert.throws(() => flight.control({ Power: snapshot.maxKias + 1 }), /Airspeed/);
+    assert.throws(() => flight.control({ Power: aircraft.minKias - 1 }), /Airspeed/);
     assert.deepEqual(flight.snapshot(), snapshot);
   } finally {
     flight.free();
@@ -481,7 +510,7 @@ test('GFC controller has two sync knobs, independent FD, IAS, wheel and level re
 for (const unit of ['Kap140', 'Gfc500'] as const) {
   test(`${unit} captures each KTEB missed preselect and grades a pilot override at TEBLE`, () => {
     for (const bust of [false, true]) {
-      const flight = new ProcedureFlight(ktebIls(), 2000, 110);
+      const flight = new ProcedureFlight(ktebIls(), 2000, aircraft.approachKias);
       try {
         flight.install(unit, 'ILS');
         const modes = new Map<string, Set<string>>();
@@ -505,7 +534,7 @@ for (const unit of ['Kap140', 'Gfc500'] as const) {
               }
               if (!descendedAtLeesy && s.passed.includes('LEESY')) {
                 descendedAtLeesy = true;
-                for (const event of [{ Altitude: 1300 }, 'ALT', 'Down', 'Down', 'Down'])
+                for (const event of [{ Altitude: 1300 }, 'ALT', 'Down', 'Down'])
                   flight.control(event);
               }
             }
@@ -520,12 +549,16 @@ for (const unit of ['Kap140', 'Gfc500'] as const) {
                 if (kind === 'DF' && bust) flight.control({ Altitude: 2200 });
               }
               modes.get(kind)!.add(c.vertical);
-              assert.equal(s.panel?.altArmed, c.vertical === 'VS');
+              assert.equal(s.panel?.altArmed, c.vertical === 'VS' || c.vertical === 'IAS');
+              if (c.vertical === 'IAS') {
+                assert.equal(s.panel?.ias, s.altitudeFt <= 500 ? 74 : 73);
+                assert.equal(c.speedKt, s.maxKias);
+              }
             }
           }
           if (flight.step()) break;
         }
-        const capture = unit === 'Kap140' ? ['VS', 'ALT'] : ['VS', 'ALTS', 'ALT'];
+        const capture = unit === 'Kap140' ? ['VS', 'ALT'] : ['IAS', 'ALTS', 'ALT'];
         for (const kind of ['CA', 'DF', 'TF']) assert.deepEqual([...modes.get(kind)!], capture);
         assert.deepEqual([...modes.get('HM')!], ['ALT']);
         const report: Report = flight.report();
@@ -547,6 +580,7 @@ for (const unit of ['Kap140', 'Gfc500'] as const) {
           ]
         );
         assert.equal(report.altitude, bust ? 8 : 10);
+        assert.ok(report.missedCrossings.every((c) => c.performanceLimited === false));
         assert.equal(report.log.at(-1)?.violation, bust);
         const end: Instruments = flight.snapshot();
         assert.equal(

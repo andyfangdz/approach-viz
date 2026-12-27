@@ -3,7 +3,7 @@ use super::{Action, Controls, L, Panel, Signals, V};
 impl Panel {
     pub(super) fn pit(&mut self, c: &mut Controls, s: Signals) {
         c.vertical = V::PIT;
-        self.pitch = (s.vs * 60. / (s.speed * 6076.12)).atan().to_degrees();
+        self.pitch = (s.vs * 60. / (s.tas * 6076.12)).atan().to_degrees();
         self.alt_armed = true;
     }
 
@@ -61,8 +61,8 @@ impl Panel {
                 match c.vertical {
                     V::PIT => self.pitch = (self.pitch + sign * 0.5).clamp(-15., 15.),
                     V::ALT => self.trim_ft = (self.trim_ft + sign * 10.).clamp(-200., 200.),
-                    V::IAS => self.ias = (self.ias - sign).clamp(60., 300.),
-                    V::VS => c.vs_fpm = (c.vs_fpm + sign * 100.).clamp(-3000., 3000.),
+                    V::IAS => self.ias -= sign,
+                    V::VS => c.vs_fpm += sign * 100.,
                     _ => {}
                 }
             }
@@ -105,7 +105,7 @@ impl Panel {
                             }
                             VS if previous != V::VS => {
                                 c.vertical = V::VS;
-                                c.vs_fpm = (s.vs / 100.).round().clamp(-30., 30.) * 100.;
+                                c.vs_fpm = (s.vs / 100.).round() * 100.;
                             }
                             ALT if previous != V::ALT => {
                                 self.hold(c, (s.altitude / 10.).round() * 10.)
@@ -150,6 +150,10 @@ impl Panel {
             })
             && delta.abs() <= (s.vs.abs() / 10.).max(60.)
         {
+            if s.missed && c.vertical == V::IAS {
+                // Reduce climb power to the held speed at altitude capture.
+                c.speed_kt = self.ias;
+            }
             c.vertical = V::ALTS;
             self.hold_ft = c.altitude_ft;
             self.trim_ft = 0.;

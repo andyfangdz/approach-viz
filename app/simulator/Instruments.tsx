@@ -17,7 +17,9 @@ export function Instruments({ flight: f, glass }: { flight: Update; glass: boole
           {c.lateral} {c.vertical}
         </b>
         <span>
-          {Math.round(f.speedKt)} KT · {heading(f.headingDeg)} · {Math.round(f.altitudeFt)} FT ·{' '}
+          {f.cruisePower &&
+            `${Math.round(f.cruisePower[0])} RPM · ${Math.round(f.cruisePower[1])}% BHP · `}
+          {Math.round(f.speedKt)} KIAS · {heading(f.headingDeg)} · {Math.round(f.altitudeFt)} FT ·{' '}
           {Math.round(f.vsFpm)} FPM
         </span>
       </div>

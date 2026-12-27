@@ -1,3 +1,4 @@
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import type { Update } from '../flight';
 
 export const ticks = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -7,17 +8,24 @@ export const heading = (deg: number) =>
   String(((Math.round(deg) % 360) + 360) % 360).padStart(3, '0') + '°';
 
 export const radians = Math.PI / 180;
-export const pitch = (f: Update) => Math.atan2(f.vsFpm, (f.speedKt * 6076.12) / 60) / radians;
+export const pitch = (f: Update) => Math.atan2(f.vsFpm, (f.tasKt * 6076.12) / 60) / radians;
 // Flight::move_aircraft relates coordinated bank to heading rate in degrees/second.
 const turnFactor = (kt: number) => (kt * 0.514444 * radians) / 9.80665;
-export const turnRate = (f: Update) => Math.tan(f.bankDeg * radians) / turnFactor(f.speedKt);
-export const standardRateBank = (kt: number) => Math.atan(3 * turnFactor(kt)) / radians;
+export const turnRate = (f: Update) => Math.tan(f.bankDeg * radians) / turnFactor(f.tasKt);
+export const standardRateBank = (kt: number) =>
+  Math.atan(aircraft.standardRate * turnFactor(kt)) / radians;
 
 export const horizontalDeflection = (xtkNm: number) => -clamp(xtkNm);
 export const verticalDeflection = (deviationFt: number) => clamp(deviationFt / 150);
 
-// Training references only. The point mass has no aerodynamic V-speeds.
-export const speeds = { min: 60, lesson: 110, lowHold: 200, max: 300 };
+export const { speeds, dialDegrees, standardRate } = aircraft;
+// The photographed ASI compresses the upper end. Interpolate both needle
+// and markings between the 20-knot labels, starting at 40 KIAS.
+export function airAngle(kias: number) {
+  const position = (kias - 40) / 20;
+  const index = Math.min(Math.floor(position), dialDegrees.length - 2);
+  return dialDegrees[index] + (position - index) * (dialDegrees[index + 1] - dialDegrees[index]);
+}
 
 export function arc(radius: number, from: number, to: number) {
   const point = (angle: number) =>

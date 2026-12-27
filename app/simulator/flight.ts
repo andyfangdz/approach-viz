@@ -30,6 +30,7 @@ export interface Report {
     selectedFt: number;
     altitudeFt: number;
     met: boolean;
+    performanceLimited: boolean;
   }[];
 }
 export type Unit = 'Kap140' | 'Gfc500';
@@ -129,6 +130,9 @@ export interface Instruments {
   waitingToga: boolean;
   missed: boolean;
   gsError?: string;
+  tasKt: number;
+  maxKias: number;
+  cruisePower?: [rpm: number, percentBhp: number];
   bankDeg: number;
   trackDeg: number;
   messageId: number;

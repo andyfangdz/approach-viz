@@ -14,7 +14,7 @@ fn flight(unit: Unit, kind: &str) -> Flight {
     p.final_legs[0].altitude = Some(2600.);
     p.final_legs[1].altitude = Some(1960.);
     p.final_legs[1].is_final_approach_fix = true;
-    let mut f = Flight::new(&p, 2600., 110.).unwrap();
+    let mut f = Flight::new(&p, 2600., 70.).unwrap();
     f.install(unit, kind).unwrap();
     f
 }
@@ -30,9 +30,9 @@ fn kap_apr_holds_heading_then_captures_localizer_then_glideslope() {
     assert_eq!(f.controls.lateral, Lateral::LOC);
     assert_eq!(f.controls.vertical, Vertical::ALT);
     assert!(f.panel.unwrap().compliant(f.controls));
-    fly(&mut f, 1500);
+    fly(&mut f, 2200);
     assert_eq!(f.controls.vertical, Vertical::GS);
-    assert_eq!(fly(&mut f, 3000), 1);
+    assert_eq!(fly(&mut f, 4000), 1);
     assert!((f.altitude - 50.).abs() < 1.);
 }
 
@@ -73,10 +73,16 @@ fn gfc_ias_uses_excess_power_and_captures_alts_then_alt() {
     f.control(IAS).unwrap();
     fly(&mut f, 100);
     assert_eq!(f.altitude, 2600.);
-    f.control(Power(125.)).unwrap();
-    fly(&mut f, 360);
+    f.control(Power(85.)).unwrap();
+    for _ in 0..600 {
+        f.step();
+        if f.controls.vertical != Vertical::IAS {
+            break;
+        }
+        assert!(f.vs <= AIRCRAFT.available_fpm(f.altitude - f.vs * DT / 60., f.speed) + 1e-6);
+    }
     assert_eq!(f.controls.vertical, Vertical::ALTS);
-    assert!((f.speed - 110.).abs() < 5.);
+    assert!((f.speed - 70.).abs() < 1.);
     fly(&mut f, 400);
     assert_eq!(f.controls.vertical, Vertical::ALT);
     assert_eq!(f.altitude, 3200.);
@@ -93,7 +99,7 @@ fn gfc_vnav_requires_lower_preselect_then_hands_off_to_gp() {
     fly(&mut f, 800);
     assert_eq!(f.controls.vertical, Vertical::VNAV);
     assert!(f.altitude < 2500.);
-    fly(&mut f, 1300);
+    fly(&mut f, 2400);
     assert_eq!(f.controls.vertical, Vertical::GP);
     f.control(NAV).unwrap();
     assert_eq!(f.controls.lateral, Lateral::NAV);
@@ -123,7 +129,7 @@ fn gfc_fd_does_not_move_servos_and_lvl_cancels_both_axes() {
 #[test]
 fn atc_checks_pilot_power_and_disconnect_for_both_panels() {
     for unit in [Unit::Gfc500, Unit::Kap140] {
-        for action in [Power(125.), AP] {
+        for action in [Power(85.), AP] {
             let mut f = flight(unit, "ILS");
             f.begin_lesson();
             f.acknowledge(0);
@@ -166,7 +172,7 @@ fn gfc_inhibits_reciprocal_loc_and_vnav_respects_altitude_floor() {
     assert_eq!(f.controls.lateral, Lateral::LOC);
     f.control(Altitude(2400.)).unwrap();
     f.control(VNAV).unwrap();
-    fly(&mut f, 1100);
+    fly(&mut f, 1500);
     assert_eq!(f.controls.vertical, Vertical::ALT);
     assert_eq!(f.altitude, 2400.);
 }
@@ -181,4 +187,47 @@ fn gfc_vnav_override_retains_arm_without_immediate_recapture() {
     f.control(ALT).unwrap();
     fly(&mut f, 50);
     assert_eq!(f.controls.vertical, Vertical::ALT);
+}
+
+#[test]
+fn panel_targets_and_director_respect_high_altitude_performance() {
+    for unit in [Unit::Kap140, Unit::Gfc500] {
+        let mut f = Flight::new(&procedure(), 8000., 72.).unwrap();
+        f.install(unit, "ILS").unwrap();
+        let max = f.snapshot().max_kias;
+        for speed in [64., max + 1., f64::NAN] {
+            assert!(f.control(Power(speed)).is_err());
+        }
+        assert!(f.control(Altitude(12001.)).is_err());
+        f.control(Altitude(9000.)).unwrap();
+        if unit == Unit::Gfc500 {
+            f.control(IAS).unwrap();
+            for _ in 0..60 {
+                f.control(Down).unwrap();
+            }
+            assert_eq!(f.panel.unwrap().ias, max);
+            for _ in 0..60 {
+                f.control(Up).unwrap();
+            }
+            assert_eq!(f.panel.unwrap().ias, AIRCRAFT.min_kias);
+            f.control(IAS).unwrap();
+            f.control(IAS).unwrap();
+            f.control(Power(max)).unwrap();
+            f.control(AP).unwrap();
+            assert_eq!(f.director_cue().unwrap()[1], 410.);
+            f.control(AP).unwrap();
+        } else {
+            f.control(ALT).unwrap();
+            for _ in 0..8 {
+                f.control(Up).unwrap();
+            }
+            assert_eq!(f.controls.vs_fpm, 410.);
+        }
+        f.step();
+        assert_eq!(f.vs, 410.);
+        fly(&mut f, 300);
+        assert!(f.vs < 410. && f.vs > 390.);
+        f.control(Heading(20.)).unwrap();
+        assert_eq!(f.controls.heading_deg, 20.);
+    }
 }

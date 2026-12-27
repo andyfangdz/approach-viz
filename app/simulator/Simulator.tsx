@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Airport, Waypoint } from '@/lib/cifp/parser';
 import type { ApproachPlate, SerializedApproach } from '@/lib/types';
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import { RATES, type Unit } from './flight';
 import { elapsed, Instruments } from './Instruments';
 import { Autopilot } from './Autopilot';
@@ -10,6 +11,7 @@ import { Plate } from './Plate';
 import './simulator.css';
 import './autopilot.css';
 
+const maxAltitude = (aircraft.climb.length - 1) * 1000;
 const Replay = lazy(() => import('./Replay'));
 
 function Field({
@@ -120,7 +122,9 @@ export function Simulator({
               });
             }}
           >
-            <small>FLIGHT BRIEFING</small>
+            <small>
+              {aircraft.name} · {aircraft.weightLb} lb
+            </small>
             <div className="sim-row">
               <strong>Autopilot</strong>
               <div role="group" aria-label="Autopilot">
@@ -169,9 +173,15 @@ export function Simulator({
                 name="altitude"
                 value={(selected ?? approach.finalLegs)[0]?.altitude ?? 3000}
                 min={-1000}
-                max={40000}
+                max={maxAltitude}
               />
-              <Field label="Speed kt" name="speed" value={110} min={60} max={300} />
+              <Field
+                label="Speed KIAS"
+                name="speed"
+                value={aircraft.approachKias}
+                min={aircraft.minKias}
+                max={aircraft.speeds.vno}
+              />
             </div>
             <label>
               <input
@@ -240,7 +250,13 @@ export function Simulator({
                         </td>
                         <td>{step.assignedFt} ft</td>
                         <td>{Math.round(step.altitudeFt)} ft</td>
-                        <td data-met={step.met}>{step.met ? 'Met' : 'Missed'}</td>
+                        <td data-met={step.performanceLimited ? undefined : step.met}>
+                          {step.performanceLimited
+                            ? 'beyond 172S climb performance'
+                            : step.met
+                              ? 'Met'
+                              : 'Missed'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

@@ -73,8 +73,9 @@ impl Flight {
         ));
         let (sin, cos) = self.route.legs[0].course_true.to_radians().sin_cos();
         // Give even short first legs room for the vectors before the initial fix.
-        self.pos.x -= sin * c.speed_kt / 45.;
-        self.pos.z += cos * c.speed_kt / 45.;
+        let tas = super::AIRCRAFT.tas(c.speed_kt, self.altitude);
+        self.pos.x -= sin * tas / 45.;
+        self.pos.z += cos * tas / 45.;
         self.lesson.track.push(self.sample());
     }
 
@@ -130,13 +131,17 @@ impl Flight {
                     self.route.glide_error.is_some() || c.vertical == Vertical::GS
                 })
         };
+        let speed = if self.missed {
+            super::AIRCRAFT.climb(self.altitude).0
+        } else {
+            self.lesson.speed
+        };
         let correct = aligned
-            && (self.speed - self.lesson.speed).abs() <= 5.
+            && (self.speed - speed).abs() <= 5.
             && (if c.vertical == Vertical::IAS {
-                self.panel
-                    .is_some_and(|p| p.ias_on_target(self.lesson.speed))
+                self.panel.is_some_and(|p| p.ias_on_target(speed))
             } else {
-                (c.speed_kt - self.lesson.speed).abs() <= 1.
+                (c.speed_kt - speed).abs() <= 1.
             })
             && ((count == 3 && self.route.map.is_some())
                 || (c.altitude_ft - c.assigned_ft).abs() <= 1.);

@@ -1,7 +1,7 @@
 //! Mode selection and annunciation. All timers run on the flight clock.
 mod gfc500;
 mod kap140;
-use super::{Controls, DT, Flight, Lateral as L, Vertical as V, normalize_heading};
+use super::{AIRCRAFT, Controls, DT, Flight, Lateral as L, Vertical as V, normalize_heading};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
@@ -79,7 +79,7 @@ pub struct Panel {
     yd: bool,
     bank: f64,
     pitch: f64,
-    ias: f64,
+    pub(super) ias: f64,
     hold_ft: f64,
     trim_ft: f64,
     trim_rate: f64,
@@ -108,6 +108,7 @@ struct Signals {
     track: f64,
     bank: f64,
     speed: f64,
+    tas: f64,
     altitude: f64,
     vs: f64,
     course: f64,
@@ -211,6 +212,7 @@ impl Flight {
             track: normalize_heading(self.track - self.mag_var),
             bank: self.bank,
             speed: self.speed,
+            tas: AIRCRAFT.tas(self.speed, self.altitude),
             altitude: self.altitude,
             vs: self.vs,
             course: g.course_deg,
@@ -249,7 +251,10 @@ impl Flight {
         } else {
             panel.rate(&self.controls, s)
         };
-        Some([normalize_heading(self.desired_heading(leg)), rate])
+        Some([
+            normalize_heading(self.desired_heading(leg, s.tas)),
+            AIRCRAFT.limit_rate(s.altitude, s.speed, rate),
+        ])
     }
 
     pub fn control(&mut self, action: Action) -> Result<(), String> {
@@ -268,7 +273,8 @@ impl Flight {
             p.capture_ticks = 0;
         }
         p.capture(&mut c, s);
-        c.validate()?;
+        p.limit_targets(&mut c, s.altitude);
+        c.validate(s.altitude)?;
         self.panel = Some(p);
         self.controls = c;
         Ok(())
@@ -291,6 +297,7 @@ impl Flight {
         if p.ap {
             self.vs = p.rate(&self.controls, s);
         }
+        self.vs = AIRCRAFT.limit_rate(self.altitude, self.speed, self.vs);
         self.altitude += self.vs * DT / 60.;
     }
 
@@ -315,8 +322,18 @@ impl Flight {
         if delta.abs() < 0.5 {
             p.hold(c, target);
         } else {
-            c.vertical = V::VS;
-            c.vs_fpm = delta.signum() * super::route::CLIMB_FPM;
+            if delta > 0. && p.unit == Unit::Gfc500 {
+                c.vertical = V::IAS;
+                p.ias = AIRCRAFT.climb(self.altitude).0;
+                c.speed_kt = AIRCRAFT.max_kias(self.altitude).floor();
+            } else {
+                c.vertical = V::VS;
+                c.vs_fpm = if delta > 0. {
+                    AIRCRAFT.climb(self.altitude).1
+                } else {
+                    -AIRCRAFT.max_descent_fpm
+                };
+            }
             p.alt_armed = true;
             p.reached = false;
             p.alert_ticks = 0;
@@ -325,6 +342,29 @@ impl Flight {
 }
 
 impl Panel {
+    fn limit_targets(&mut self, c: &mut Controls, altitude: f64) {
+        self.ias = self
+            .ias
+            .clamp(AIRCRAFT.min_kias, AIRCRAFT.max_kias(altitude).floor());
+        c.vs_fpm = c.vs_fpm.clamp(
+            -AIRCRAFT.max_descent_fpm,
+            AIRCRAFT.available_fpm(altitude, c.speed_kt),
+        );
+    }
+
+    pub(super) fn update_targets(
+        &mut self,
+        c: &mut Controls,
+        old: f64,
+        altitude: f64,
+        missed: bool,
+    ) {
+        if missed && c.vertical == V::IAS && self.ias == AIRCRAFT.climb(old).0 {
+            self.ias = AIRCRAFT.climb(altitude).0;
+        }
+        self.limit_targets(c, altitude);
+    }
+
     pub(super) fn directing(self) -> bool {
         self.fd && !self.ap
     }
@@ -545,49 +585,35 @@ impl Panel {
     }
 
     fn rate(self, c: &Controls, s: Signals) -> f64 {
-        let follow = |target: f64| ((target - s.altitude) * 60. / DT).clamp(-1800., 1200.);
+        let follow = |target: f64| (target - s.altitude) * 60. / DT;
         match c.vertical {
             V::ALT if self.trim_rate != 0. => self.trim_rate,
-            // The missed route locates altitude-terminated turns using the
-            // nominal climb rate. Capture the panel's hold reference on that
-            // schedule instead of approaching it asymptotically.
-            V::ALTS | V::ALT if s.missed => {
-                let next = super::climb_tick(s.altitude, self.hold_ft + self.trim_ft);
-                (next - s.altitude) * 60. / DT
-            }
+            // Capture exactly so altitude-terminated turns can sequence.
+            V::ALTS | V::ALT if s.missed => follow(self.hold_ft + self.trim_ft),
             V::ALT => {
                 let delta = self.hold_ft + self.trim_ft - s.altitude;
                 if delta.abs() < 0.5 {
                     follow(self.hold_ft + self.trim_ft)
                 } else {
-                    (delta * 12.).clamp(-1200., 1200.)
+                    (delta * 12.).max(-AIRCRAFT.descent_fpm)
                 }
             }
             V::VS => c.vs_fpm,
             V::GS | V::GP => follow(s.slope.expect("validated approach")).min(0.),
             V::VNAV => follow(s.descent.expect("validated VNAV")).min(0.),
             V::LVL => 0.,
-            V::PIT => {
-                (self.pitch.to_radians().tan() * s.speed * 6076.12 / 60.).clamp(-3000., 3000.)
-            }
-            V::ALTS => ((self.hold_ft - s.altitude) * 10.).clamp(-1800., 1800.),
+            V::PIT => self.pitch.to_radians().tan() * s.tas * 6076.12 / 60.,
+            V::ALTS => (self.hold_ft - s.altitude) * 10.,
             V::IAS => {
-                let power = (c.speed_kt - self.ias) * 60.;
-                let rate = power + (s.speed - self.ias) * 100.;
+                // IAS holds the speed reference with pitch. Excess level-flight
+                // power requests climb, still bounded at the actual airspeed.
+                let rate = (c.speed_kt - self.ias) * 60.;
                 if c.altitude_ft >= s.altitude {
-                    rate.clamp(0., 1800.)
+                    rate.max(0.)
                 } else {
-                    rate.clamp(-1800., 0.)
+                    rate.min(0.)
                 }
             }
-        }
-    }
-    pub(super) fn speed_target(self, c: Controls, vs: f64) -> f64 {
-        if self.ap && c.vertical == V::IAS {
-            // 1 kt of excess level-flight power supports 60 fpm in this trainer.
-            c.speed_kt - vs / 60.
-        } else {
-            c.speed_kt
         }
     }
 }

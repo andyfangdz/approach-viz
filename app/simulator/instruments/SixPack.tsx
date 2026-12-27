@@ -4,6 +4,9 @@ import { Hardware } from './Hardware';
 import {
   horizontalDeflection,
   verticalDeflection,
+  airAngle,
+  dialDegrees,
+  standardRate,
   arc,
   clamp,
   Compass,
@@ -87,17 +90,16 @@ function Graduation({
   );
 }
 
-const airAngle = (kt: number) => (kt - 40) * 1.2;
 function Airspeed({ speed }: { speed: number }) {
   return (
     <>
       <g fill="none" strokeWidth="5">
-        <path stroke="#22b66a" d={arc(79, airAngle(speeds.min), airAngle(speeds.lowHold))} />
-        <path stroke="#ffcd32" d={arc(79, airAngle(speeds.lowHold), airAngle(speeds.max))} />
-        <path stroke={ivory} d={arc(73, airAngle(speeds.min), airAngle(speeds.lesson))} />
+        <path stroke="#22b66a" d={arc(69, airAngle(speeds.vs1), airAngle(speeds.vno))} />
+        <path stroke="#ffcd32" d={arc(69, airAngle(speeds.vno), airAngle(speeds.vne))} />
+        <path stroke={ivory} d={arc(75, airAngle(speeds.vso), airAngle(speeds.vfe))} />
       </g>
       <g fontSize="13">
-        {ticks(53).map((i) => {
+        {ticks((dialDegrees.length - 1) * 4 + 1).map((i) => {
           const kt = 40 + i * 5;
           return (
             <Graduation key={kt} angle={airAngle(kt)} label={i % 4 ? undefined : kt} radius={55} />
@@ -105,7 +107,7 @@ function Airspeed({ speed }: { speed: number }) {
         })}
       </g>
       <path
-        transform={rotate(airAngle(speeds.max))}
+        transform={rotate(airAngle(speeds.vne))}
         d="M0 -83v17"
         stroke="#ff392c"
         strokeWidth="4"
@@ -232,7 +234,7 @@ function Coordinator({ f }: { f: Update }) {
       </g>
       {/* A 3°/s turn puts the wing on the 20° mark. Stops keep it clear of the ball. */}
       <path
-        transform={rotate(25 * clamp(turnRate(f) / 3.75))}
+        transform={rotate(25 * clamp((turnRate(f) / standardRate) * 0.8))}
         fill={ivory}
         stroke="#040505"
         d="M-65 -2L-8 -4L-4 -11H-21V-15H-3L-2 -24H2L3 -15H21V-11H4L8 -4L65 -2V2L8 4Q0 16 -8 4L-65 2Z"

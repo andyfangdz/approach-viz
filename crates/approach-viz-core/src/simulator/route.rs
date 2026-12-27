@@ -1,3 +1,4 @@
+use super::aircraft::AIRCRAFT;
 use crate::approach_path::{
     ApproachPathLeg, ApproachWaypoint, Vec2, Vec3, build_hold_geometry, build_rf_arc_points,
     resolve_hold_leg_length_nm, resolve_waypoint, waypoint_map,
@@ -5,7 +6,6 @@ use crate::approach_path::{
 use crate::coords::{lat_lon_to_local, magnetic_to_true_heading, normalize_heading};
 
 pub(super) const CAPTURE_NM: f64 = 0.3;
-pub(super) const CLIMB_FPM: f64 = 1200.;
 
 #[derive(Clone)]
 #[cfg_attr(
@@ -74,6 +74,29 @@ impl Position {
             z: self.z - c * distance,
         }
     }
+    // Calm-wind rollout after turning from a climb leg onto an intercept.
+    // The chord of the turn points along its angular bisector.
+    pub(super) fn rollout(
+        self,
+        heading: f64,
+        course: f64,
+        direction: Option<&str>,
+        altitude: f64,
+    ) -> Self {
+        let mut turn = normalize_heading(course - heading + 180.) - 180.;
+        match direction {
+            Some("L") if turn >= 8. => turn -= 360.,
+            Some("R") if turn <= -8. => turn += 360.,
+            _ => {}
+        }
+        let tas = AIRCRAFT.tas(AIRCRAFT.climb(altitude).0, altitude);
+        let radius = tas / (3600. * AIRCRAFT.standard_rate.to_radians());
+        self.offset(
+            heading + turn / 2.,
+            2. * radius * (turn.abs() / 2.).to_radians().sin(),
+        )
+    }
+
     // Intersection of the commanded ray with the inbound half-line ending at the CF fix.
     pub(super) fn intercept(self, course: f64, fix: Self, inbound: f64) -> Result<Self, String> {
         let (s, c) = inbound.to_radians().sin_cos();
@@ -110,8 +133,12 @@ pub(super) struct Restriction {
 }
 
 impl Restriction {
+    pub fn below(&self, altitude: f64) -> bool {
+        altitude < self.bounds.0 - 100.
+    }
+
     pub fn met(&self, altitude: f64) -> bool {
-        (self.bounds.target(altitude) - altitude).abs() <= 100.
+        !self.below(altitude) && altitude <= self.bounds.1 + 100.
     }
 }
 
@@ -158,6 +185,7 @@ impl InputLeg {
         } else {
             alt
         };
+        AIRCRAFT.check_altitude(target)?;
         if missed && prior.is_some_and(|p| p > target) {
             return Err(format!("Descending missed restriction at {name}"));
         }
@@ -212,7 +240,7 @@ impl Procedure {
         Ok(m)
     }
 
-    pub(super) fn route(&self, speed: f64) -> Result<Route, String> {
+    pub(super) fn route(&self) -> Result<Route, String> {
         if !valid_coordinates(self.ref_lat, self.ref_lon) || self.ref_lat.abs() == 90. {
             return Err("Invalid airport coordinates".into());
         }
@@ -325,11 +353,19 @@ impl Procedure {
                         .course
                         .filter(|c| (0.0..=360.).contains(c))
                         .ok_or("Missing CF course after intercept")?;
-                    from.intercept(
-                        course()?,
-                        fix,
-                        magnetic_to_true_heading(inbound, self.mag_var),
-                    )?
+                    let inbound = magnetic_to_true_heading(inbound, self.mag_var);
+                    let course = course()?;
+                    let point = from.intercept(course, fix, inbound)?;
+                    // An instantaneous turn can give a false forward intersection.
+                    if let Some(last) = legs
+                        .last()
+                        .filter(|l| matches!(l.kind.as_str(), "CA" | "FA" | "VA"))
+                    {
+                        let alt = prior_altitude.ok_or("Missing climb altitude")?;
+                        from.rollout(last.course_true, course, leg.turn_direction.as_deref(), alt)
+                            .intercept(course, fix, inbound)?;
+                    }
+                    point
                 } else if climb {
                     if kind == "FA" && previous_id != leg.waypoint_id {
                         return Err(format!("Discontinuous FA at {name}"));
@@ -338,7 +374,7 @@ impl Procedure {
                     let prior = prior_altitude.ok_or("Missing climb start altitude")?;
                     // A minimum already met at the MAP has zero nominal
                     // distance. Keep the leg for measured capture and grading.
-                    from.offset(course()?, (alt - prior) * speed / (60. * CLIMB_FPM))
+                    from.offset(course()?, AIRCRAFT.climb_nm(prior, alt))
                 } else {
                     position(&leg.waypoint_id)?
                 };

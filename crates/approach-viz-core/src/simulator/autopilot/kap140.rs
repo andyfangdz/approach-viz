@@ -12,7 +12,7 @@ impl Panel {
     fn vs(&mut self, c: &mut Controls, s: Signals) {
         self.trim_rate = 0.;
         c.vertical = V::VS;
-        c.vs_fpm = s.vs.clamp(-3000., 3000.).round();
+        c.vs_fpm = s.vs.round();
         self.vs_ticks = 30;
         self.baro_ticks = 0;
     }
@@ -59,7 +59,7 @@ impl Panel {
                 match c.vertical {
                     V::VS => {
                         if self.vs_ticks > 0 {
-                            c.vs_fpm = (c.vs_fpm + 100. * sign).clamp(-3000., 3000.);
+                            c.vs_fpm += 100. * sign;
                         }
                         self.vs_ticks = 30;
                         self.baro_ticks = 0;

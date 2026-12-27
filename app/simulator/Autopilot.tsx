@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
 import type { Action, Controls, Panel, PanelKey, Update } from './flight';
 import type { Session } from './session';
 
@@ -171,7 +172,7 @@ function Kap140({ c, p, send }: FaceProps) {
       ? Math.round(p.baro * 33.86389)
       : p.baro.toFixed(2)
     : p.vsTicks
-      ? (c.vsFpm > 0 ? '+' : '') + c.vsFpm
+      ? (c.vsFpm > 0 ? '+' : '') + Math.round(c.vsFpm)
       : Math.round(c.altitudeFt);
   const units = p.baroTicks ? (p.hpa ? 'HPA' : 'IN HG') : p.vsTicks ? 'FPM' : 'FT';
   return (
@@ -214,7 +215,7 @@ function Gfc500({ c, p, send }: FaceProps) {
     c.vertical === 'IAS'
       ? p.ias + ' KT'
       : c.vertical === 'VS'
-        ? c.vsFpm + ' FPM'
+        ? Math.round(c.vsFpm) + ' FPM'
         : c.vertical === 'PIT'
           ? p.pitch.toFixed(1) + '°'
           : ['ALT', 'ALTS'].includes(c.vertical)
@@ -270,10 +271,14 @@ function Gfc500({ c, p, send }: FaceProps) {
 function Setting({
   label,
   value,
+  min,
+  max,
   change
 }: {
   label: string;
   value: number;
+  min?: number;
+  max?: number;
   change: (value: number) => void;
 }) {
   return (
@@ -282,6 +287,8 @@ function Setting({
       <input
         type="number"
         key={value}
+        min={min}
+        max={max}
         defaultValue={Math.round(value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
@@ -336,7 +343,13 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
           value={c.altitudeFt}
           change={(Altitude) => send({ Altitude })}
         />
-        <Setting label="Power · kt" value={c.speedKt} change={(Power) => send({ Power })} />
+        <Setting
+          label="Power · KIAS"
+          min={aircraft.minKias}
+          max={flight.maxKias}
+          value={c.speedKt}
+          change={(Power) => send({ Power })}
+        />
       </div>
       {flight.director && (
         <p className="fd-cue">
@@ -359,7 +372,8 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
         </div>
         <p>
           Press Enter or leave a field to set it. Scroll a knob or click its sides. Shift for ×10.
-          Auto follows the route course. Power sets level-flight speed.
+          Auto follows the route course. Power sets level-flight speed from {aircraft.minKias} to{' '}
+          {flight.maxKias} KIAS.
         </p>
         <p>
           {kap
