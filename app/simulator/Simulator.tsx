@@ -42,7 +42,7 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
         const vertical = form.get('vertical');
         if (
           (lateral !== 'HDG' && lateral !== 'NAV' && lateral !== 'LOC') ||
-          (vertical !== 'ALT' && vertical !== 'VS')
+          (vertical !== 'ALT' && vertical !== 'VS' && vertical !== 'GS')
         )
           throw new Error('Invalid autopilot mode');
         const number = (key: keyof Controls) => {
@@ -76,11 +76,14 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
           ))}
         </div>
         <div className="sim-modes" key={c.vertical} role="group" aria-label="Vertical mode">
-          {['ALT', 'VS'].map((mode) => (
+          {['ALT', 'VS', 'GS'].map((mode) => (
             <label key={mode}>
               <input
                 type="radio"
                 name="vertical"
+                disabled={
+                  mode === 'GS' && Boolean(flight.gsError || flight.missed || flight.waitingToga)
+                }
                 value={mode}
                 defaultChecked={c.vertical === mode}
               />
@@ -102,8 +105,12 @@ function Autopilot({ session, flight }: { session: Session; flight: Update }) {
       {flight.inputError && <p role="alert">{flight.inputError}</p>}
       <button className="sim-apply">Apply autopilot</button>
       <small>
-        Wind {c.windKt ? `${c.windFromDeg}°M / ${c.windKt} kt` : 'calm'} · Assigned {c.assignedFt}{' '}
-        ft MSL
+        Wind {c.windKt ? `${c.windFromDeg}°M / ${c.windKt} kt` : 'calm'} ·{' '}
+        {flight.messageId === 2
+          ? flight.gsError
+            ? 'Published crossings'
+            : 'Vertical profile'
+          : `Assigned ${c.assignedFt} ft MSL`}
       </small>
     </form>
   );
@@ -129,6 +136,7 @@ export function Simulator({
   const [glass, setGlass] = useState(false),
     [gps, setGps] = useState(true),
     [replay, setReplay] = useState(false);
+  const [flyMissed, setFlyMissed] = useState(true);
   const [transition, setTransition] = useState('');
   const selected = approach.transitions.find(([name]) => name === transition)?.[1];
   const report = f?.report,
@@ -185,6 +193,9 @@ export function Simulator({
                 waypoints,
                 transition: selected,
                 finalLegs: approach.finalLegs,
+                missedLegs: approach.missedLegs,
+                tchFt: approach.tchFt,
+                flyMissed,
                 altitudeFt: Number(data.get('altitude')),
                 speedKt: Number(data.get('speed'))
               });
@@ -197,7 +208,7 @@ export function Simulator({
               value={transition}
               onChange={(e) => setTransition(e.target.value)}
             >
-              <option value="">Final segment</option>
+              <option value="">Final approach</option>
               {approach.transitions.map(([name]) => (
                 <option key={name} value={name}>
                   Via {name} + final
@@ -205,21 +216,41 @@ export function Simulator({
               ))}
             </select>
             <p>
-              {[...(selected ?? []), ...approach.finalLegs]
-                .map((l) => l.waypointName || l.pathTerminator)
+              {[
+                ...(selected ?? []),
+                ...approach.finalLegs,
+                ...approach.missedLegs.slice(0, flyMissed ? undefined : 1)
+              ]
+                .map((l) => [l.waypointName, l.pathTerminator].join(' '))
                 .join(' → ')}
             </p>
             <div className="sim-fields">
-              <Field label="Initial ft MSL" name="altitude" value={3000} min={-1000} max={40000} />
+              <Field
+                key={transition}
+                label="Initial ft MSL"
+                name="altitude"
+                value={(selected ?? approach.finalLegs)[0]?.altitude ?? 3000}
+                min={-1000}
+                max={40000}
+              />
               <Field label="Speed kt" name="speed" value={110} min={60} max={300} />
             </div>
+            <label>
+              <input
+                type="checkbox"
+                checked={flyMissed}
+                onChange={(e) => setFlyMissed(e.target.checked)}
+              />{' '}
+              Fly missed approach and one hold circuit
+            </label>
             <p>
               Acknowledge each simulated ATC call within 15 seconds. Set the autopilot separately
               within 20 seconds. Pause to review or adjust your controls.
             </p>
             <p>
-              Training vectors begin before the first fix. This level exercise ends at the last
-              final fix. Your score covers tracking, altitude, readbacks, compliance and completion.
+              Training vectors begin before the first fix. Use GS when cleared and available. At the
+              MAP, acknowledge the missed clearance and select TOGA. Use a slower rate near calls.
+              Your score covers tracking, altitude, readbacks, compliance and completion.
             </p>
             <button className="sim-apply">Start paused</button>
           </form>
@@ -235,6 +266,14 @@ export function Simulator({
                 Lateral {report.lateral}/20 · Vertical {report.vertical}/20 · Altitude{' '}
                 {report.altitude}/10 · Readbacks {report.readback}/15 · Compliance{' '}
                 {report.compliance}/15 · Completion {report.complete ? 20 : 0}/20
+              </p>
+              <p>
+                Peak lateral error{' '}
+                {report.maxXtkNm === undefined ? '—' : report.maxXtkNm.toFixed(2) + ' NM'} · Peak
+                vertical error{' '}
+                {report.maxVerticalFt === undefined
+                  ? '—'
+                  : Math.round(report.maxVerticalFt) + ' ft'}
               </p>
               <p>{f.passed.join(' → ') || 'No fixes passed'}</p>
               <div className="sim-row">
@@ -293,7 +332,18 @@ export function Simulator({
               </div>
             )}
             <Instruments flight={f} glass={glass} />
-            <Autopilot session={session} flight={f} />
+            {f.waitingToga ? (
+              <button className="sim-apply" onClick={() => session.send({ type: 'toga' })}>
+                TOGA · Fly missed
+              </button>
+            ) : (
+              <Autopilot
+                key={f.missed ? f.controls.assignedFt : 'final'}
+                session={session}
+                flight={f}
+              />
+            )}
+            {f.gsError && <small>GS unavailable · {f.gsError}</small>}
             <div className="sim-row">
               <button
                 className="run"

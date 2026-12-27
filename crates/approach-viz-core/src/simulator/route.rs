@@ -1,7 +1,39 @@
-use crate::approach_path::{ApproachPathLeg, ApproachWaypoint, resolve_waypoint, waypoint_map};
+use crate::approach_path::{
+    ApproachPathLeg, ApproachWaypoint, Vec2, Vec3, build_hold_geometry, build_rf_arc_points,
+    resolve_hold_leg_length_nm, resolve_waypoint, waypoint_map,
+};
 use crate::coords::{lat_lon_to_local, magnetic_to_true_heading, normalize_heading};
 
 pub(super) const CAPTURE_NM: f64 = 0.3;
+pub(super) const CLIMB_FPM: f64 = 1200.;
+
+#[derive(Clone)]
+#[cfg_attr(
+    feature = "wasm",
+    derive(serde::Deserialize),
+    serde(rename_all = "camelCase")
+)]
+pub struct InputLeg {
+    #[cfg_attr(feature = "wasm", serde(flatten))]
+    pub leg: ApproachPathLeg,
+    pub altitude_lower: Option<f64>,
+    pub hold_time: Option<f64>,
+    pub threshold_elevation_ft: Option<f64>,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub is_map: bool,
+}
+impl std::ops::Deref for InputLeg {
+    type Target = ApproachPathLeg;
+    fn deref(&self) -> &Self::Target {
+        &self.leg
+    }
+}
+#[cfg(test)]
+impl std::ops::DerefMut for InputLeg {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.leg
+    }
+}
 
 #[cfg_attr(
     feature = "wasm",
@@ -15,8 +47,12 @@ pub struct Procedure {
     pub ref_lon: f64,
     pub mag_var: f64,
     pub waypoints: Vec<ApproachWaypoint>,
-    pub transition: Option<Vec<ApproachPathLeg>>,
-    pub final_legs: Vec<ApproachPathLeg>,
+    pub transition: Option<Vec<InputLeg>>,
+    pub final_legs: Vec<InputLeg>,
+    pub missed_legs: Option<Vec<InputLeg>>,
+    pub tch_ft: Option<f64>,
+    #[cfg_attr(feature = "wasm", serde(default))]
+    pub fly_missed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -24,47 +60,110 @@ pub(super) struct Position {
     pub x: f64,
     pub z: f64,
 }
+impl Position {
+    pub fn distance(self, p: Self) -> f64 {
+        (self.x - p.x).hypot(self.z - p.z)
+    }
+    pub fn bearing(self, p: Self) -> f64 {
+        normalize_heading((p.x - self.x).atan2(self.z - p.z).to_degrees())
+    }
+    pub fn offset(self, bearing: f64, distance: f64) -> Self {
+        let (s, c) = bearing.to_radians().sin_cos();
+        Self {
+            x: self.x + s * distance,
+            z: self.z - c * distance,
+        }
+    }
+    // Intersection of the commanded ray with the inbound half-line ending at the CF fix.
+    pub(super) fn intercept(self, course: f64, fix: Self, inbound: f64) -> Result<Self, String> {
+        let (s, c) = inbound.to_radians().sin_cos();
+        let cross = (self.x - fix.x) * c + (self.z - fix.z) * s;
+        let rate = (course - inbound).to_radians().sin();
+        let distance = -cross / rate;
+        let p = self.offset(course, distance);
+        if rate.abs() < 1e-6
+            || !distance.is_finite()
+            || distance <= 0.
+            || (fix.x - p.x) * s - (fix.z - p.z) * c <= CAPTURE_NM
+        {
+            return Err("No forward course intercept".into());
+        }
+        Ok(p)
+    }
+    fn vector(self) -> Vec3 {
+        Vec3::new(self.x, 0., self.z)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Bounds(pub f64, pub f64);
+impl Bounds {
+    pub fn target(self, alt: f64) -> f64 {
+        alt.clamp(self.0, self.1)
+    }
+}
+fn restriction(leg: &InputLeg) -> Result<(Option<String>, Option<Bounds>), String> {
+    let name = &leg.waypoint_name;
+    let Some(alt) = leg.altitude else {
+        if leg.altitude_constraint.is_some() || leg.altitude_lower.is_some() {
+            return Err(format!("Missing altitude at {name}"));
+        }
+        return Ok((None, None));
+    };
+    if !(-1500.0..=60000.0).contains(&alt) {
+        return Err(format!("Invalid altitude at {name}"));
+    }
+    let (label, bounds) = match leg.altitude_constraint.as_deref() {
+        Some("+") => (format!("≥{alt}"), Bounds(alt, f64::INFINITY)),
+        Some("-") => (format!("≤{alt}"), Bounds(f64::NEG_INFINITY, alt)),
+        Some("at") | None => (alt.to_string(), Bounds(alt, alt)),
+        Some("between") => {
+            let low = leg
+                .altitude_lower
+                .filter(|v| (-1500.0..alt).contains(v))
+                .ok_or_else(|| format!("Invalid between altitudes at {name}"))?;
+            (format!("{low}–{alt}"), Bounds(low, alt))
+        }
+        Some(other) => return Err(format!("Unsupported altitude constraint {other} at {name}")),
+    };
+    Ok((Some(format!("{label} ft")), Some(bounds)))
+}
 
 pub(super) struct Leg {
     pub fix: String,
+    pub kind: String,
     pub end: Position,
     pub course_true: f64,
     pub restriction: Option<String>,
+    pub bounds: Option<Bounds>,
+    pub path: Vec<Position>,
+    pub length: f64,
+    pub remaining: Vec<f64>,
+    pub altitude: Option<f64>,
+    pub direction: Option<String>,
+    pub profile: Option<(f64, f64)>,
+    pub hold: bool,
 }
 
 pub(super) struct Route {
     pub start: Position,
     pub legs: Vec<Leg>,
+    pub map: Option<usize>,
+    pub glide_error: Option<String>,
+    pub initial: Option<f64>,
 }
-
 fn valid_coordinates(lat: f64, lon: f64) -> bool {
     (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
-
-fn restriction(leg: &ApproachPathLeg) -> Result<Option<String>, String> {
-    let name = &leg.waypoint_name;
-    let Some(alt) = leg.altitude else {
-        return if leg.altitude_constraint.is_some() {
-            Err(format!("Missing altitude at {name}"))
-        } else {
-            Ok(None)
-        };
-    };
-    if !(-1500.0..=60000.0).contains(&alt) {
-        return Err(format!("Invalid altitude at {name}"));
-    }
-    let prefix = match leg.altitude_constraint.as_deref() {
-        Some("+") => "≥",
-        Some("-") => "≤",
-        Some("at") | None => "",
-        Some(other) => return Err(format!("Unsupported altitude constraint {other} at {name}")),
-    };
-    Ok(Some(format!("{prefix}{alt} ft")))
+fn direction<'a>(value: Option<&'a str>, leg: &InputLeg) -> Result<&'a str, String> {
+    value
+        .filter(|s| matches!(*s, "R" | "L"))
+        .ok_or_else(|| format!("Missing turn direction at {}", leg.waypoint_name))
 }
 
 impl Procedure {
-    pub(super) fn route(&self) -> Result<Route, String> {
-        if !valid_coordinates(self.ref_lat, self.ref_lon) || self.ref_lat.abs() == 90.0 {
+    pub(super) fn route(&self, speed: f64) -> Result<Route, String> {
+        if !valid_coordinates(self.ref_lat, self.ref_lon) || self.ref_lat.abs() == 90. {
             return Err("Invalid airport coordinates".into());
         }
         if !(-180.0..=180.0).contains(&self.mag_var) {
@@ -74,19 +173,55 @@ impl Procedure {
         if points.len() != self.waypoints.len() {
             return Err("Duplicate waypoint ID".into());
         }
-        let mut fixes = Vec::new();
-        for segment in self.transition.iter().chain([&self.final_legs]) {
+        let position = |id: &str| -> Result<Position, String> {
+            let wp =
+                resolve_waypoint(&points, id).ok_or_else(|| format!("Missing waypoint {id}"))?;
+            if !valid_coordinates(wp.lat, wp.lon) {
+                return Err(format!("Invalid coordinates for {id}"));
+            }
+            let (x, z) = lat_lon_to_local(wp.lat, wp.lon, self.ref_lat, self.ref_lon);
+            Ok(Position { x, z })
+        };
+        let mut segments = Vec::new();
+        if let Some(t) = &self.transition {
+            segments.push((false, t.as_slice()));
+        }
+        segments.push((false, self.final_legs.as_slice()));
+        if let Some(m) = &self.missed_legs {
+            if !m.first().is_some_and(|l| l.is_map) || m.iter().skip(1).any(|l| l.is_map) {
+                return Err("Missing or ambiguous MAP".into());
+            }
+            if self.fly_missed && m.len() < 2 {
+                return Err("Missing missed legs".into());
+            }
+            segments.push((true, if self.fly_missed { m } else { &m[..1] }));
+        } else if self.fly_missed {
+            return Err("Missing missed legs".into());
+        }
+        let mut start = None;
+        let mut previous_id = "";
+        let mut legs: Vec<Leg> = Vec::new();
+        let mut initial = None;
+        let mut map = None;
+        let mut faf = None;
+        for (missed, segment) in segments {
             if segment.is_empty() {
                 return Err("Missing procedure legs".into());
             }
             let mut last_sequence = 0;
-            for (index, leg) in segment.iter().enumerate() {
+            for (i, leg) in segment.iter().enumerate() {
                 let name = &leg.waypoint_name;
                 let kind = leg.path_terminator.as_str();
-                if leg.is_missed_approach {
-                    return Err(format!("Missed approach at {name} is unsupported"));
+                let climb = matches!(kind, "CA" | "FA" | "VA");
+                let intercept = matches!(kind, "VI" | "CI");
+                let hold = matches!(kind, "HM" | "HF" | "HA");
+                if leg.is_missed_approach != missed || (!missed && leg.is_map) {
+                    return Err(format!("Invalid missed boundary at {name}"));
                 }
-                if !matches!(kind, "IF" | "TF" | "CF") {
+                if !matches!(kind, "IF" | "TF" | "CF" | "AF" | "RF")
+                    && !hold
+                    && !(missed && i > 0 && (kind == "DF" || climb || intercept))
+                {
                     return Err(format!(
                         "Unsupported {kind} leg at sequence {}",
                         leg.sequence
@@ -96,70 +231,254 @@ impl Procedure {
                     return Err(format!("Invalid leg sequence at {name}"));
                 }
                 last_sequence = leg.sequence;
-                if name.trim().is_empty() || leg.waypoint_id.trim().is_empty() {
+                if !climb
+                    && !intercept
+                    && (name.trim().is_empty() || leg.waypoint_id.trim().is_empty())
+                {
                     return Err(format!(
                         "Missing fix identifier at sequence {}",
                         leg.sequence
                     ));
                 }
-                if kind == "CF" && leg.course.is_none() {
-                    return Err(format!("Missing CF course at {name}"));
-                }
                 if leg.course.is_some_and(|c| !(0.0..=360.0).contains(&c))
-                    || leg.distance.is_some_and(|d| !d.is_finite() || d < 0.0)
+                    || leg.distance.is_some_and(|d| !d.is_finite() || d < 0.)
                 {
                     return Err(format!("Invalid course or distance at {name}"));
                 }
-                let altitude = restriction(leg)?;
-                let wp = resolve_waypoint(&points, &leg.waypoint_id)
-                    .ok_or_else(|| format!("Missing waypoint {}", leg.waypoint_id))?;
-                if !valid_coordinates(wp.lat, wp.lon) {
-                    return Err(format!("Invalid coordinates for {name}"));
+                let (restriction, bounds) = restriction(leg)?;
+                if leg.is_final_approach_fix && !missed {
+                    faf = Some((legs.len() + usize::from(kind != "IF"), leg));
                 }
-                let (x, z) = lat_lon_to_local(wp.lat, wp.lon, self.ref_lat, self.ref_lon);
-                if kind == "IF" && !fixes.is_empty() {
-                    // Only the repeated IF at the join may be elided.
-                    if index != 0
-                        || self
-                            .transition
-                            .as_ref()
-                            .and_then(|t| t.last())
-                            .is_none_or(|last| last.waypoint_id != leg.waypoint_id)
-                    {
+                if kind == "IF" {
+                    if i != 0 || missed || start.is_some() && previous_id != leg.waypoint_id {
                         return Err(format!("Discontinuous IF at {name}"));
                     }
+                    if start.is_none() {
+                        start = Some(position(&leg.waypoint_id)?);
+                        initial = leg.altitude;
+                    }
+                    previous_id = &leg.waypoint_id;
                     continue;
                 }
-                fixes.push((leg, Position { x, z }, altitude));
+                let from = legs
+                    .last()
+                    .map(|l| l.end)
+                    .or(start)
+                    .ok_or("An initial IF is required")?;
+                let course = || {
+                    leg.course
+                        .map(|v| magnetic_to_true_heading(v, self.mag_var))
+                        .ok_or_else(|| format!("Missing {kind} course at {name}"))
+                };
+                let mut path = vec![from];
+                let end = if intercept {
+                    let next = segment
+                        .get(i + 1)
+                        .filter(|l| l.path_terminator == "CF")
+                        .ok_or_else(|| format!("Unsupported {kind} leg without following CF"))?;
+                    let fix = position(&next.waypoint_id)?;
+                    let inbound = next
+                        .course
+                        .filter(|c| (0.0..=360.).contains(c))
+                        .ok_or("Missing CF course after intercept")?;
+                    from.intercept(
+                        course()?,
+                        fix,
+                        magnetic_to_true_heading(inbound, self.mag_var),
+                    )?
+                } else if climb {
+                    if kind == "FA" && previous_id != leg.waypoint_id {
+                        return Err(format!("Discontinuous FA at {name}"));
+                    }
+                    let alt = leg.altitude.ok_or("Missing climb altitude")?;
+                    let prior = legs
+                        .iter()
+                        .rev()
+                        .find_map(|l| l.altitude)
+                        .ok_or("Missing climb start altitude")?;
+                    if alt <= prior {
+                        return Err("Nonascending climb leg".into());
+                    }
+                    // Nominal calm-wind reference. Actual sequencing depends only on measured altitude.
+                    from.offset(course()?, (alt - prior) * speed / (60. * CLIMB_FPM))
+                } else {
+                    position(&leg.waypoint_id)?
+                };
+                if hold {
+                    if previous_id != leg.waypoint_id {
+                        return Err(format!("Discontinuous hold at {name}"));
+                    }
+                    let heading = leg
+                        .hold_course
+                        .filter(|h| (0.0..=360.).contains(h))
+                        .ok_or_else(|| format!("Missing hold course at {name}"))?;
+                    let heading = magnetic_to_true_heading(heading, self.mag_var);
+                    let turn = direction(leg.hold_turn_direction.as_deref(), leg)?;
+                    let alt = leg
+                        .altitude
+                        .ok_or_else(|| format!("Missing hold altitude at {name}"))?;
+                    if [leg.hold_distance, leg.hold_time]
+                        .into_iter()
+                        .flatten()
+                        .any(|v| !v.is_finite() || v <= 0.)
+                    {
+                        return Err(format!("Invalid hold size at {name}"));
+                    }
+                    let length = resolve_hold_leg_length_nm(leg.hold_distance, leg.hold_time, alt);
+                    let inbound = legs.last().map(|l| l.course_true).unwrap_or(heading);
+                    // For reciprocal arrivals enter on an offset outbound, then intercept inbound.
+                    if (normalize_heading(heading - inbound + 180.) - 180.).abs() > 110. {
+                        path.push(
+                            end.offset(heading + if turn == "R" { 150. } else { 210. }, length),
+                        );
+                        path.push(end.offset(heading + 180., length));
+                        path.push(end);
+                    }
+                    for p in build_hold_geometry(end.x, end.z, heading, length, alt, turn, 1.) {
+                        let next = Position { x: p.x, z: p.z };
+                        if path.last().unwrap().distance(next) > 1e-6 {
+                            path.push(next);
+                        }
+                    }
+                } else {
+                    if !climb && !intercept && from.distance(end) <= CAPTURE_NM {
+                        return Err(format!("Fixes too close at {name}"));
+                    }
+                    if matches!(kind, "AF" | "RF") {
+                        let center = position(
+                            leg.rf_center_waypoint_id
+                                .as_deref()
+                                .ok_or_else(|| format!("Missing {kind} center at {name}"))?,
+                        )?;
+                        let turn = direction(leg.rf_turn_direction.as_deref(), leg)?;
+                        if from.distance(center) < 1e-5 || end.distance(center) < 1e-5 {
+                            return Err(format!("Invalid arc radius at {name}"));
+                        }
+                        path.extend(
+                            build_rf_arc_points(
+                                from.vector(),
+                                end.vector(),
+                                Vec2::new(center.x, center.z),
+                                turn,
+                            )
+                            .into_iter()
+                            .map(|p| Position { x: p.x, z: p.z }),
+                        );
+                    } else {
+                        path.push(end);
+                    }
+                }
+                let course_true = if kind == "CF" || climb || intercept {
+                    course()?
+                } else {
+                    from.bearing(path[1])
+                };
+                // Remaining distance after each sampled point is invariant across ticks.
+                let mut remaining = vec![0.; path.len()];
+                for j in (0..path.len() - 1).rev() {
+                    remaining[j] = remaining[j + 1] + path[j].distance(path[j + 1]);
+                }
+                let length = remaining[0];
+                if leg.is_map {
+                    map = Some(legs.len());
+                }
+                legs.push(Leg {
+                    kind: kind.into(),
+                    fix: if intercept {
+                        format!("Intercept {}", segment[i + 1].waypoint_name)
+                    } else if climb {
+                        format!("Climb to {} ft", leg.altitude.unwrap())
+                    } else {
+                        name.clone()
+                    },
+                    end,
+                    course_true,
+                    restriction,
+                    bounds,
+                    path,
+                    length,
+                    remaining,
+                    altitude: leg.altitude,
+                    direction: leg.turn_direction.clone(),
+                    profile: None,
+                    hold,
+                });
+                previous_id = &leg.waypoint_id;
             }
         }
-        if fixes.len() < 2 || fixes[0].0.path_terminator != "IF" {
-            return Err("An initial IF and a subsequent TF or CF are required".into());
+        if legs.is_empty() {
+            return Err("Missing inbound legs".into());
         }
-        let mut legs = Vec::new();
-        for pair in fixes.windows(2) {
-            let (_, from, _) = pair[0];
-            let (leg, end, ref restriction) = pair[1];
-            let east = end.x - from.x;
-            let north = from.z - end.z;
-            if east.hypot(north) <= CAPTURE_NM {
-                return Err(format!("Fixes too close at {}", leg.waypoint_name));
-            }
-            let course_true = match (leg.path_terminator.as_str(), leg.course) {
-                ("CF", Some(course)) => magnetic_to_true_heading(course, self.mag_var),
-                ("TF", _) => normalize_heading(east.atan2(north).to_degrees()),
-                _ => return Err(format!("Invalid inbound leg at {}", leg.waypoint_name)),
-            };
-            legs.push(Leg {
-                fix: leg.waypoint_name.clone(),
-                end,
-                course_true,
-                restriction: restriction.clone(),
-            });
+        if self.fly_missed && !legs.last().unwrap().hold {
+            return Err("Missing terminating hold".into());
         }
-        Ok(Route {
-            start: fixes[0].1,
+        let mut route = Route {
+            start: start.unwrap(),
             legs,
-        })
+            map,
+            glide_error: None,
+            initial,
+        };
+        route.glide_error = route
+            .profile(
+                faf,
+                self.missed_legs.as_ref().and_then(|m| m.first()),
+                self.tch_ft,
+            )
+            .err();
+        Ok(route)
+    }
+}
+
+impl Route {
+    fn profile(
+        &mut self,
+        faf: Option<(usize, &InputLeg)>,
+        map: Option<&InputLeg>,
+        tch: Option<f64>,
+    ) -> Result<(), String> {
+        let (at, faf) = faf.ok_or("GS requires a FAF")?;
+        let faf_alt = faf.altitude.ok_or("GS requires FAF altitude")?;
+        let map = map.ok_or("GS requires a MAP")?;
+        let runway = map
+            .threshold_elevation_ft
+            .filter(|a| (-1500.0..=20000.).contains(a))
+            .ok_or("GS requires runway threshold elevation")?;
+        let height = tch
+            .filter(|h| (1.0..=200.).contains(h))
+            .ok_or("GS requires published TCH")?;
+        let angle = map
+            .vertical_angle_deg
+            .or(faf.vertical_angle_deg)
+            .filter(|a| *a > 0. && *a <= 9.)
+            .ok_or("GS requires a descent angle")?;
+        let crossing = runway + height;
+        if map.altitude.is_none_or(|a| (a - crossing).abs() > 10.) || faf_alt <= crossing {
+            return Err("GS inconsistent threshold crossing altitude".into());
+        }
+        let slope = 6076.12 * angle.to_radians().tan();
+        let inbound = &mut self.legs[..=self.map.unwrap()];
+        let distance: f64 = inbound[at..].iter().map(|l| l.length).sum();
+        if (crossing + distance * slope - faf_alt).abs() > 150. {
+            return Err("GS inconsistent FAF altitude or descent angle".into());
+        }
+        let mut alt = crossing;
+        for leg in inbound[at..].iter_mut().rev() {
+            let prior = alt + leg.length * slope;
+            leg.profile = Some((prior, alt));
+            alt = prior;
+        }
+        // Before the FAF, connect published step-down fixes. These are training targets.
+        let mut prior = self.initial.unwrap_or(faf_alt);
+        for (i, leg) in inbound[..at].iter_mut().enumerate() {
+            let next = if i + 1 == at {
+                faf_alt
+            } else {
+                leg.altitude.unwrap_or(prior)
+            };
+            leg.profile = Some((prior, next));
+            prior = next;
+        }
+        Ok(())
     }
 }

@@ -15,7 +15,7 @@
 - The approach geometry worker splits the path at the minimums altitude and sweeps the `TubeGeometry` itself, transferring indexed tube buffers and the dashed below-minimums polyline instead of path points.
 - Vertical reference lines for path points are batched into a single `lineSegments` geometry per path segment (final/transition/missed) to reduce draw-call count.
 - Heavy scene primitives (`ApproachPath`, `AirspaceVolumes`, `TerrainWireframe`, `ApproachPlateSurface`, `SatelliteSurface`) are memoized.
-- The procedure simulator panel and aircraft marker subscribe to the same session store. Snapshots invalidate the demand canvas directly without updating `AppClient` or rebuilding path geometry. The marker sizes and orients its icon only during requested frames. Paused or completed flights have no polling or animation loop.
+- The standalone procedure cockpit polls its dedicated flight worker only while running. Its SVG instruments and plate overlay require no WebGL scene. Debrief loads the demand-rendered plate scene only on request and advances the marker during playback or scrubbing.
 - The top-level scene wrapper (`SceneCanvas`) is memoized so selector typing/collapse state updates in the header do not re-render the Three.js subtree.
 - Airport/approach combobox query text is managed inside `HeaderControls`, keeping high-frequency search keystrokes out of `AppClient` state and preventing avoidable scene updates.
 - The canvas uses adaptive DPR control (`0.9..1.5`) based on frame-time EMA, reducing pixel density under sustained frame pressure and restoring quality when frame budgets recover.

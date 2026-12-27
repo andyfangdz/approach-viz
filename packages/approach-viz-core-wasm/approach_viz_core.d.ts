@@ -10,6 +10,8 @@ export class ProcedureFlight {
     report(): any;
     snapshot(): any;
     step(): boolean;
+    toga(): void;
+    readonly waitingToga: boolean;
 }
 
 /**
@@ -128,6 +130,8 @@ export interface InitOutput {
     readonly procedureflight_report: (a: number) => [number, number, number];
     readonly procedureflight_snapshot: (a: number) => [number, number, number];
     readonly procedureflight_step: (a: number) => number;
+    readonly procedureflight_toga: (a: number) => [number, number];
+    readonly procedureflight_waitingToga: (a: number) => number;
     readonly wasmtrafficstate_build_render_tracks: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly wasmtrafficstate_merge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly wasmtrafficstate_new: () => number;

@@ -124,6 +124,10 @@
   border-radius: 5px;
   cursor: pointer;
 }
+.sim-modes label:has(:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .sim-modes input {
   position: absolute;
   opacity: 0;

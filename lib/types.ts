@@ -29,6 +29,7 @@ export interface ObstaclesPayload {
 }
 
 export interface SerializedApproach {
+  tchFt?: number;
   airportId: string;
   procedureId: string;
   type: string;

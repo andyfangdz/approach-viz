@@ -38,9 +38,10 @@ class FlightWorker {
         if (!this.playback.running) this.stopTimer();
       }, 50);
     }
-    if (command.type === 'apply' && !this.playback.completed) {
+    if ((command.type === 'apply' || command.type === 'toga') && !this.playback.completed) {
       try {
-        flight.apply(command.controls);
+        if (command.type === 'toga') flight.toga();
+        else flight.apply(command.controls);
         this.inputError = undefined;
       } catch (error) {
         // Validation errors are thrown as strings by the binding. Traps are fatal.

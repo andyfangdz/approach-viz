@@ -25,6 +25,7 @@ pub enum Lateral {
 pub enum Vertical {
     ALT,
     VS,
+    GS,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +84,7 @@ pub struct Finding {
     serde(rename_all = "camelCase")
 )]
 pub struct Guidance<'a> {
+    pub kind: &'a str,
     pub fix: &'a str,
     pub restriction: Option<&'a str>,
     pub course_deg: f64,
@@ -97,6 +99,10 @@ pub struct Guidance<'a> {
     serde(rename_all = "camelCase")
 )]
 pub struct Snapshot<'a> {
+    pub waiting_toga: bool,
+    pub missed: bool,
+    pub gs_error: Option<&'a str>,
+    pub deviation_ft: Option<f64>,
     pub transmission: Option<&'a Transmission>,
     pub message_id: usize,
     pub bank_deg: f64,
@@ -126,6 +132,11 @@ impl Debounce {
 }
 
 pub struct Flight {
+    cursor: usize,
+    waiting_toga: bool,
+    missed: bool,
+    turn: Option<String>,
+    restriction_misses: u32,
     lesson: Lesson,
     bank: f64,
     track: f64,
@@ -147,23 +158,34 @@ pub struct Flight {
 }
 
 impl Leg {
-    fn guidance(&self, pos: Position, variation: f64) -> Guidance<'_> {
-        let dx = pos.x - self.end.x;
-        let dz = pos.z - self.end.z;
-        let (sin, cos) = self.course_true.to_radians().sin_cos();
+    fn guidance(&self, pos: Position, variation: f64, cursor: usize) -> Guidance<'_> {
+        let point = self.path[cursor];
+        let course = if self.path.len() > 2 {
+            self.path[cursor - 1].bearing(point)
+        } else {
+            self.course_true
+        };
+        let (sin, cos) = course.to_radians().sin_cos();
+        let remaining = (point.x - pos.x) * sin - (point.z - pos.z) * cos;
+        let distance_nm = remaining.max(0.) + self.remaining[cursor];
         Guidance {
             fix: &self.fix,
+            kind: &self.kind,
             restriction: self.restriction.as_deref(),
-            course_deg: normalize_heading(self.course_true - variation),
-            distance_nm: dx.hypot(dz),
-            xtk_nm: dx * cos + dz * sin,
+            course_deg: normalize_heading(course - variation),
+            distance_nm,
+            xtk_nm: (pos.x - point.x) * cos + (pos.z - point.z) * sin,
         }
+    }
+    fn reference(&self, distance: f64) -> Option<f64> {
+        self.profile
+            .map(|(a, b)| b + (a - b) * (distance / self.length).clamp(0., 1.))
     }
 }
 
 impl Flight {
     pub fn new(procedure: &Procedure, altitude: f64, speed: f64) -> Result<Self, String> {
-        let route = procedure.route()?;
+        let route = procedure.route(speed)?;
         let heading = normalize_heading(route.legs[0].course_true - procedure.mag_var);
         let controls = Controls {
             lateral: Lateral::HDG,
@@ -178,6 +200,11 @@ impl Flight {
         };
         controls.validate()?;
         let mut flight = Self {
+            cursor: 1,
+            waiting_toga: false,
+            missed: false,
+            turn: None,
+            restriction_misses: 0,
             lesson: Lesson::default(),
             bank: 0.,
             track: heading + procedure.mag_var,
@@ -205,6 +232,14 @@ impl Flight {
 
     pub fn apply(&mut self, controls: Controls) -> Result<(), String> {
         controls.validate()?;
+        if controls.vertical == Vertical::GS {
+            if let Some(error) = &self.route.glide_error {
+                return Err(error.clone());
+            }
+            if self.missed || self.waiting_toga {
+                return Err("GS unavailable after MAP".into());
+            }
+        }
         if controls.vertical == Vertical::VS
             && (controls.altitude_ft - self.altitude) * controls.vs_fpm <= 0.
         {
@@ -228,6 +263,18 @@ impl Flight {
     pub fn snapshot(&self) -> Snapshot<'_> {
         let Position { x, z } = self.pos;
         Snapshot {
+            waiting_toga: self.waiting_toga,
+            missed: self.missed,
+            gs_error: self.route.glide_error.as_deref(),
+            deviation_ft: self
+                .active()
+                .and_then(|leg| {
+                    leg.reference(
+                        leg.guidance(self.pos, self.mag_var, self.cursor)
+                            .distance_nm,
+                    )
+                })
+                .map(|target| self.altitude - target),
             transmission: self.lesson.log.last(),
             message_id: self.lesson.log.len().saturating_sub(1),
             bank_deg: self.bank,
@@ -240,7 +287,7 @@ impl Flight {
             controls: self.controls,
             guidance: self
                 .active()
-                .map(|leg| leg.guidance(self.pos, self.mag_var)),
+                .map(|leg| leg.guidance(self.pos, self.mag_var, self.cursor)),
             findings: &self.findings,
             passed: &self.passed,
             pose: [
@@ -260,17 +307,30 @@ impl Flight {
             Lateral::NAV => 0.9,
             Lateral::LOC => 0.5,
         };
-        let guidance = leg.guidance(self.pos, self.mag_var);
-        let (sin, cos) = leg.course_true.to_radians().sin_cos();
-        let remaining = (leg.end.x - self.pos.x) * sin - (leg.end.z - self.pos.z) * cos;
-        // Intercept a point on the inbound line, never beyond the fix.
-        let track = if remaining > 0. {
-            guidance.course_deg - guidance.xtk_nm.atan2(remaining.min(lookahead)).to_degrees()
+        let guidance = leg.guidance(self.pos, self.mag_var, self.cursor);
+        if matches!(leg.kind.as_str(), "VI" | "VA") {
+            return guidance.course_deg;
+        }
+        let track = if matches!(leg.kind.as_str(), "CA" | "FA" | "CI") {
+            guidance.course_deg
+        } else if leg.path.len() > 2 {
+            // Aim a short distance along the sampled curve, across chord boundaries.
+            let mut target = leg.path[self.cursor];
+            for next in &leg.path[self.cursor + 1..] {
+                if self.pos.distance(target) >= 0.28 {
+                    break;
+                }
+                target = *next;
+            }
+            self.pos.bearing(target) - self.mag_var
+        } else if guidance.distance_nm > 0. {
+            guidance.course_deg
+                - guidance
+                    .xtk_nm
+                    .atan2(guidance.distance_nm.min(lookahead))
+                    .to_degrees()
         } else {
-            (leg.end.x - self.pos.x)
-                .atan2(self.pos.z - leg.end.z)
-                .to_degrees()
-                - self.mag_var
+            self.pos.bearing(leg.end) - self.mag_var
         };
         let crosswind = c.wind_kt * (c.wind_from_deg - track).to_radians().sin();
         track + (crosswind / self.speed).asin().to_degrees()
@@ -278,8 +338,20 @@ impl Flight {
 
     fn move_aircraft(&mut self, target: f64) {
         let c = self.controls;
-        let turn = normalize_heading(target - self.heading + 180.) - 180.;
-        let limit = TURN_DEG_PER_SEC * DT;
+        let mut turn = normalize_heading(target - self.heading + 180.) - 180.;
+        if !self.waiting_toga && (turn.abs() < 8. || c.lateral == Lateral::HDG) {
+            self.turn = None;
+        }
+        match self.turn.as_deref().filter(|_| !self.waiting_toga) {
+            Some("L") if turn > 0. => turn -= 360.,
+            Some("R") if turn < 0. => turn += 360.,
+            _ => {}
+        }
+        let limit = if c.lateral == Lateral::HDG {
+            TURN_DEG_PER_SEC
+        } else {
+            5.5
+        } * DT;
         let rate = turn.clamp(-limit, limit) / DT;
         self.bank = (rate.to_radians() * self.speed * 0.514444 / 9.80665)
             .atan()
@@ -296,10 +368,22 @@ impl Flight {
         self.pos.x += (self.speed * east - c.wind_kt * from_east) * DT / 3600.;
         self.pos.z -= (self.speed * north - c.wind_kt * from_north) * DT / 3600.;
 
+        if c.vertical == Vertical::GS {
+            let leg = self.active().expect("active GS leg");
+            let distance = leg
+                .guidance(self.pos, self.mag_var, self.cursor)
+                .distance_nm;
+            let target = leg.reference(distance).expect("validated GS profile");
+            self.vs = ((target - self.altitude) * 60. / DT).clamp(-1800., 1200.);
+            self.altitude += self.vs * DT / 60.;
+            return;
+        }
         let delta = c.altitude_ft - self.altitude;
         self.vs = match c.vertical {
+            Vertical::ALT if self.missed => delta.signum() * route::CLIMB_FPM,
             Vertical::ALT => (delta * 6.).clamp(-1200., 1200.),
             Vertical::VS => c.vs_fpm,
+            Vertical::GS => unreachable!(),
         };
         let change = self.vs * DT / 60.;
         if delta.abs() <= change.abs().max(0.5) {
@@ -319,20 +403,130 @@ impl Flight {
         });
     }
 
-    /// One decisecond. Returns true only on the step capturing the final fix.
+    fn climb_target(&self) -> f64 {
+        let remaining = &self.route.legs[self.passed.len()..];
+        remaining
+            .iter()
+            .find_map(|l| l.altitude)
+            .expect("terminating hold altitude")
+    }
+
+    fn select_climb(&mut self) {
+        let target = self.climb_target();
+        self.controls.altitude_ft = target;
+        self.controls.assigned_ft = target;
+        self.controls.vertical = Vertical::ALT;
+        self.controls.lateral = Lateral::NAV;
+    }
+
+    pub fn waiting_toga(&self) -> bool {
+        self.waiting_toga
+    }
+
+    pub fn toga(&mut self) -> Result<(), String> {
+        if !self.waiting_toga {
+            return Err("TOGA requires MAP passage and a missed clearance".into());
+        }
+        self.waiting_toga = false;
+        self.missed = true;
+        self.select_climb();
+        Ok(())
+    }
+
+    fn sequence(&mut self) {
+        let index = self.passed.len();
+        let leg = &self.route.legs[index];
+        let fix = leg.fix.clone();
+        if let Some(bounds) = leg.bounds
+            && (bounds.target(self.altitude) - self.altitude).abs() > 100.
+        {
+            self.restriction_misses += 1;
+            self.record(format!(
+                "Crossed at {:.0} ft, required {}",
+                self.altitude,
+                leg.restriction.as_deref().unwrap()
+            ));
+        }
+        self.passed.push(fix);
+        self.cursor = 1;
+        let Some(next) = self.active() else { return };
+        self.turn = if matches!(next.kind.as_str(), "DF" | "CF" | "VI" | "VA" | "CI") {
+            next.direction.clone()
+        } else {
+            None
+        };
+        if Some(index) == self.route.map {
+            self.waiting_toga = true;
+            self.controls.vertical = Vertical::ALT;
+            self.controls.altitude_ft = self.altitude;
+            self.controls.lateral = Lateral::HDG;
+            self.controls.heading_deg = self.heading;
+            if !self.lesson.log.is_empty() {
+                self.transmit(format!(
+                    "Go missed. Select TOGA, climb to {:.0} ft, follow published missed and hold.",
+                    self.climb_target()
+                ));
+            }
+        } else if self.missed {
+            self.select_climb();
+        }
+    }
+
+    /// One decisecond. Completion is a single edge at the last fix.
     pub fn step(&mut self) -> bool {
         let Some(leg) = self.active() else {
             return false;
         };
-        self.move_aircraft(self.desired_heading(leg));
+        let target = self.desired_heading(leg);
+        self.move_aircraft(target);
         self.ticks += 1;
-        let g = self.route.legs[self.passed.len()].guidance(self.pos, self.mag_var);
-        let (xtk, distance) = (g.xtk_nm, g.distance_nm);
+        let leg = &self.route.legs[self.passed.len()];
+        if !self.waiting_toga {
+            while self.cursor + 1 < leg.path.len() {
+                let point = leg.path[self.cursor];
+                let from = leg.path[self.cursor - 1];
+                let abeam = (self.pos.x - point.x) * (point.x - from.x)
+                    + (self.pos.z - point.z) * (point.z - from.z)
+                    >= 0.;
+                if self.pos.distance(point) > 0.13 && (!abeam || self.pos.distance(point) > 0.5) {
+                    break;
+                }
+                self.cursor += 1;
+            }
+        }
+        let g = leg.guidance(self.pos, self.mag_var, self.cursor);
+        let xtk = g.xtk_nm;
         let assigned = self.controls.assigned_ft;
-        if self
-            .wrong_bug
-            .triggered((self.controls.altitude_ft - assigned).abs() > 1.)
-        {
+        let approach = (self.lesson.log.len() >= 3 || self.lesson.log.is_empty())
+            && !self.missed
+            && !self.waiting_toga;
+        let reference = if approach {
+            leg.reference(g.distance_nm)
+        } else {
+            None
+        };
+        let vertical = self.altitude - reference.unwrap_or(assigned);
+        let captured = if matches!(leg.kind.as_str(), "CI" | "VI") {
+            let next = &self.route.legs[self.passed.len() + 1];
+            let (s, c) = next.course_true.to_radians().sin_cos();
+            let side = |p: Position| (p.x - next.end.x) * c + (p.z - next.end.z) * s;
+            (side(leg.path[0]) * side(self.pos) <= 0. || side(self.pos).abs() < 0.05)
+                && (next.end.x - self.pos.x) * s - (next.end.z - self.pos.z) * c > 0.
+        } else if matches!(leg.kind.as_str(), "CA" | "VA" | "FA") {
+            self.altitude >= leg.altitude.unwrap() - 0.5
+        } else if self.route.map == Some(self.passed.len()) {
+            // Normal fix anticipation must never release TOGA before passing the MAP.
+            g.distance_nm == 0. && self.pos.distance(leg.end) <= 0.1
+        } else {
+            let radius = if leg.hold { 0.12 } else { CAPTURE_NM };
+            self.cursor + 1 == leg.path.len() && self.pos.distance(leg.end) <= radius
+        };
+        let monitoring = !self.waiting_toga
+            && !self.missed
+            && !(approach && self.route.glide_error.is_some() && self.route.map.is_some());
+        if self.wrong_bug.triggered(
+            monitoring && reference.is_none() && (self.controls.altitude_ft - assigned).abs() > 1.,
+        ) {
             self.record(format!(
                 "ALT bug {:.0} ft differs from assigned {assigned:.0} ft",
                 self.controls.altitude_ft
@@ -340,18 +534,17 @@ impl Flight {
         }
         if self
             .off_altitude
-            .triggered((self.altitude - assigned).abs() > 200.)
+            .triggered(monitoring && vertical.abs() > 200.)
         {
-            self.record(format!(
-                "Off altitude at {:.0} ft, assigned {assigned:.0} ft",
-                self.altitude
-            ));
+            self.record(format!("Off vertical target by {vertical:.0} ft"));
         }
         if !self.lesson.log.is_empty() {
-            self.lesson_tick(xtk, self.altitude - assigned);
+            self.lesson_tick(xtk, vertical);
         }
         if (self.lesson.log.is_empty() || self.lesson.log.len() >= 3)
-            && self.off_course.triggered(xtk.abs() > 0.5)
+            && self
+                .off_course
+                .triggered(!self.waiting_toga && xtk.abs() > 0.5)
         {
             self.record(format!(
                 "Off course by {:.2} NM {}",
@@ -359,9 +552,17 @@ impl Flight {
                 if xtk > 0. { "right" } else { "left" }
             ));
         }
-        if distance <= CAPTURE_NM {
-            self.passed
-                .push(self.route.legs[self.passed.len()].fix.clone());
+        if captured && !self.waiting_toga {
+            if self.active().is_some_and(|leg| {
+                leg.kind == "HA"
+                    && leg.bounds.is_some_and(|bounds| {
+                        (bounds.target(self.altitude) - self.altitude).abs() > 1.
+                    })
+            }) {
+                self.cursor = 1;
+                return false;
+            }
+            self.sequence();
             return self.active().is_none();
         }
         false

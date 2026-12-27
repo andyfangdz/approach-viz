@@ -323,14 +323,30 @@ export function Instruments({ flight: f, glass }: { flight: Update; glass: boole
             </Case>
           </>
         )}
+        {f.deviationFt !== undefined && (
+          <g transform={glass ? 'translate(425 154)' : 'translate(361 100)'}>
+            <rect x="-9" y="-52" width="18" height="104" fill="#080e1dbc" rx="6" />
+            {[-40, -20, 0, 20, 40].map((y) => (
+              <circle key={y} cy={y} r="2" fill="white" />
+            ))}
+            <path d="M-8 0h16" stroke="white" strokeWidth="2" />
+            <path
+              transform={`translate(0 ${clamp(f.deviationFt / 150) * 40})`}
+              fill={magenta}
+              stroke="black"
+              d="M0 -7L7 0L0 7L-7 0Z"
+            />
+          </g>
+        )}
       </svg>
       {g && (
         <div className="sim-row">
           <b>
-            {g.fix} · {g.distanceNm.toFixed(1)} NM {g.restriction}
+            {g.kind} {g.fix} · {g.distanceNm.toFixed(1)} NM {g.restriction}
           </b>
           <span>
-            CRS {heading(g.courseDeg)}° · XTK {g.xtkNm.toFixed(2)} NM
+            {f.deviationFt !== undefined && `GS ${Math.round(f.deviationFt)} ft · `}CRS{' '}
+            {heading(g.courseDeg)}° · XTK {g.xtkNm.toFixed(2)} NM
           </span>
         </div>
       )}

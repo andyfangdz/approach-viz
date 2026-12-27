@@ -12,9 +12,9 @@ export function plateProjection(meta: GeoReferenceMetadata, lat: number, lon: nu
     bbox: [west, south, east, north],
     controlPoints
   } = meta;
-  const local = controlPoints;
-  const xModel = fitBilinearModel(local, (p) => latLonToLocal(p.lat, p.lon, lat, lon).x);
-  const zModel = fitBilinearModel(local, (p) => latLonToLocal(p.lat, p.lon, lat, lon).z);
+
+  const xModel = fitBilinearModel(controlPoints, (p) => latLonToLocal(p.lat, p.lon, lat, lon).x);
+  const zModel = fitBilinearModel(controlPoints, (p) => latLonToLocal(p.lat, p.lon, lat, lon).z);
   if (!xModel || !zModel || !(right > left && top > bottom && east > west && north > south))
     throw Error('Invalid plate georeference');
   const project = (x: number, z: number) => {

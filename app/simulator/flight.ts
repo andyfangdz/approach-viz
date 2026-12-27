@@ -10,6 +10,8 @@ export interface Transmission {
 }
 export interface Report {
   score: number;
+  maxXtkNm?: number;
+  maxVerticalFt?: number;
   complete: boolean;
   lateral: number;
   vertical: number;
@@ -22,6 +24,9 @@ export interface Report {
 }
 export interface Start {
   lesson?: boolean;
+  missedLegs?: ApproachLeg[];
+  tchFt?: number;
+  flyMissed?: boolean;
   refLat: number;
   refLon: number;
   magVar: number;
@@ -34,7 +39,7 @@ export interface Start {
 
 export interface Controls {
   lateral: 'HDG' | 'NAV' | 'LOC';
-  vertical: 'ALT' | 'VS';
+  vertical: 'ALT' | 'VS' | 'GS';
   headingDeg: number;
   altitudeFt: number;
   vsFpm: number;
@@ -45,6 +50,10 @@ export interface Controls {
 }
 
 export interface Instruments {
+  deviationFt?: number;
+  waitingToga: boolean;
+  missed: boolean;
+  gsError?: string;
   bankDeg: number;
   trackDeg: number;
   messageId: number;
@@ -57,6 +66,7 @@ export interface Instruments {
   speedKt: number;
   controls: Controls;
   guidance?: {
+    kind: string;
     fix: string;
     courseDeg: number;
     distanceNm: number;
@@ -76,6 +86,7 @@ export interface Update extends Instruments {
 
 export type Command =
   | { type: 'run' | 'pause' | 'read' | 'end' }
+  | { type: 'toga' }
   | { type: 'rate'; rate: number }
   | { type: 'ack'; index: number }
   | { type: 'apply'; controls: Controls };

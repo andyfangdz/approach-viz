@@ -8,3 +8,11 @@ SUSAP KTEBK6FR06-Y R      011LEESYK6PC0E    010TF                               
 SUSAP KTEBK6FR06-Y R      012DANDYK6PC0E    010TF                                   01300                           A JS   300252601
 SUSAP KTEBK6FR06-Y R      020TORBYK6PC1E  F 010TF                                 + 01300                 RW06  K6PGA JS   300262405
 SUSAP KTEBK6FR06-Y R      020TORBYK6PC2WALPV       N          ALNAV                                                   JS   300272405
+SUSAP KTEBK6CTEBLE K60    W     N40561961W074091937                       W0125     NAR           TEBLE                    297682504
+SUSAP KTEBK6CUBUCK K60    W     N40540802W074252763                       W0123     NAR           UBUCK                    297712605
+SUSAP KTEBK6FR06-Y R      030RW06 K6PG0GY M 031TF                                   00058             -300          A JS   300282204
+SUSAP KTEBK6FR06-Y R      040         0  M     CA                     0601        + 01000                           A JS   300292308
+SUSAP KTEBK6FR06-Y R      050TEBLEK6PC0E   L010DF                                 - 02000          200              A-JS   300302601
+SUSAP KTEBK6FR06-Y R      060UBUCKK6PC0EY   010TF                                 + 03000                           A JS   300312308
+SUSAP KTEBK6FR06-Y R      070UBUCKK6PC0EE  R   HM                     27180040    + 03000                           A JS   300322308
+SUSAP KTEBK6GRW06    0060140600 N40504822W074041305         -0030500005000053150IITEB1                                     300702504

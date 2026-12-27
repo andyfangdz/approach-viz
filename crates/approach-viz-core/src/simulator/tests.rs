@@ -1,34 +1,43 @@
 use super::*;
 use crate::approach_path::{ApproachPathLeg, ApproachWaypoint};
 
-fn leg(sequence: i32, name: &str, kind: &str) -> ApproachPathLeg {
-    ApproachPathLeg {
-        sequence,
-        waypoint_name: name.into(),
-        waypoint_id: format!("APT_{name}"),
-        path_terminator: kind.into(),
-        altitude: None,
-        altitude_constraint: None,
-        course: None,
-        distance: None,
-        hold_course: None,
-        hold_distance: None,
-        turn_direction: None,
-        hold_turn_direction: None,
-        rf_center_waypoint_id: None,
-        rf_turn_direction: None,
-        vertical_angle_deg: None,
-        rnp_service_levels: None,
-        is_final_approach_fix: false,
-        is_initial_fix: false,
-        is_final_fix: false,
-        is_missed_approach: false,
+fn leg(sequence: i32, name: &str, kind: &str) -> route::InputLeg {
+    route::InputLeg {
+        altitude_lower: None,
+        threshold_elevation_ft: None,
+        hold_time: None,
+        is_map: false,
+        leg: ApproachPathLeg {
+            sequence,
+            waypoint_name: name.into(),
+            waypoint_id: format!("APT_{name}"),
+            path_terminator: kind.into(),
+            altitude: None,
+            altitude_constraint: None,
+            course: None,
+            distance: None,
+            hold_course: None,
+            hold_distance: None,
+            turn_direction: None,
+            hold_turn_direction: None,
+            rf_center_waypoint_id: None,
+            rf_turn_direction: None,
+            vertical_angle_deg: None,
+            rnp_service_levels: None,
+            is_final_approach_fix: false,
+            is_initial_fix: false,
+            is_final_fix: false,
+            is_missed_approach: false,
+        },
     }
 }
 
 fn procedure() -> Procedure {
     Procedure {
         lesson: false,
+        missed_legs: None,
+        fly_missed: false,
+        tch_ft: None,
         ref_lat: 40.,
         ref_lon: -74.,
         mag_var: -12.,
@@ -59,13 +68,13 @@ fn joins_only_a_repeated_initial_fix_and_uses_published_cf_course() {
     p.final_legs[1].course = Some(15.);
     p.final_legs[1].altitude = Some(2000.);
     p.final_legs[1].altitude_constraint = Some("+".into());
-    let route = p.route().unwrap();
+    let route = p.route(110.).unwrap();
     assert_eq!(route.legs.len(), 2);
     assert_eq!(route.legs[0].course_true, 0.);
     assert_eq!(route.legs[1].course_true, 3.);
     assert_eq!(route.legs[1].restriction.as_deref(), Some("≥2000 ft"));
     p.final_legs[0] = leg(10, "A", "IF");
-    assert!(p.route().err().unwrap().contains("Discontinuous"));
+    assert!(p.route(110.).err().unwrap().contains("Discontinuous"));
 }
 
 #[test]
@@ -73,29 +82,29 @@ fn rejects_broken_data_without_skipping_a_leg() {
     for kind in ["HM", "RF", "AF", "PI", "CA", "DF", "IF", ""] {
         let mut p = procedure();
         p.final_legs[1].path_terminator = kind.into();
-        assert!(p.route().is_err(), "{kind}");
+        assert!(p.route(110.).is_err(), "{kind}");
     }
     let mut p = procedure();
     p.final_legs[1].is_missed_approach = true;
-    assert!(p.route().is_err());
+    assert!(p.route(110.).is_err());
     p.final_legs[1] = leg(20, "B", "CF");
-    assert!(p.route().err().unwrap().contains("Missing CF"));
+    assert!(p.route(110.).err().unwrap().contains("Missing CF"));
     p.final_legs[1].course = Some(360.1);
-    assert!(p.route().is_err());
+    assert!(p.route(110.).is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.final_legs[1].altitude = Some(3000.);
     p.final_legs[1].altitude_constraint = Some("between".into());
-    assert!(p.route().is_err());
+    assert!(p.route(110.).is_err());
     p.final_legs[1] = leg(20, "B", "TF");
     p.mag_var = f64::NAN;
-    assert!(p.route().is_err());
+    assert!(p.route(110.).is_err());
     p.mag_var = 0.;
     p.waypoints[1].lat = 39.801;
-    assert!(p.route().is_err());
+    assert!(p.route(110.).is_err());
     p.waypoints[1].lat = f64::NAN;
-    assert!(p.route().err().unwrap().contains("coordinates"));
+    assert!(p.route(110.).err().unwrap().contains("coordinates"));
     p.waypoints.remove(1);
-    assert!(p.route().err().unwrap().contains("Missing waypoint"));
+    assert!(p.route(110.).err().unwrap().contains("Missing waypoint"));
 }
 
 #[test]
@@ -229,4 +238,115 @@ fn acknowledgement_is_independent_of_compliance_and_pause() {
     assert_eq!(f.lesson.log.len(), 3);
     assert_eq!(f.report().track.len(), 51);
     assert!(!f.report().complete);
+}
+
+#[test]
+fn checks_both_bounds_at_capture() {
+    for (alt, misses) in [(1000., 1), (1800., 0), (2200., 0), (3000., 1)] {
+        let mut p = procedure();
+        let fix = &mut p.final_legs[1];
+        fix.altitude = Some(2200.);
+        fix.altitude_lower = Some(1800.);
+        fix.altitude_constraint = Some("between".into());
+        let mut f = Flight::new(&p, alt, 110.).unwrap();
+        assert_eq!(
+            f.snapshot().guidance.unwrap().restriction,
+            Some("1800–2200 ft")
+        );
+        fly(&mut f, 2200);
+        assert_eq!(f.restriction_misses, misses);
+    }
+}
+
+#[test]
+fn rf_and_af_follow_shared_arc_instead_of_the_chord() {
+    for kind in ["RF", "AF"] {
+        let mut p = procedure();
+        p.waypoints[0].lon -= 0.1;
+        p.waypoints[2].lat = 39.8;
+        p.waypoints[1].lat = 39.877;
+        p.final_legs.truncate(2);
+        let arc = &mut p.final_legs[1];
+        arc.path_terminator = kind.into();
+        arc.rf_center_waypoint_id = Some("C".into());
+        arc.rf_turn_direction = Some("R".into());
+        let mut f = Flight::new(&p, 2000., 110.).unwrap();
+        assert!(f.route.legs[0].length > 7.);
+        assert!(f.report().procedure.len() > 10);
+        f.controls.lateral = Lateral::NAV;
+        assert_eq!(fly(&mut f, 4000), 1);
+        assert!(f.findings.is_empty());
+    }
+}
+
+#[test]
+fn all_hold_terminators_require_a_full_circuit() {
+    for kind in ["HA", "HF", "HM"] {
+        let mut p = procedure();
+        let mut hold = leg(40, "C", kind);
+        hold.altitude = Some(2000.);
+        hold.hold_time = Some(1.);
+        hold.hold_turn_direction = Some("L".into());
+        hold.hold_course = Some(12.);
+        p.final_legs.push(hold);
+        let mut f = Flight::new(&p, 2000., 110.).unwrap();
+        f.controls.lateral = Lateral::NAV;
+        assert_eq!(fly(&mut f, 4100), 0);
+        assert_eq!(f.passed, ["B", "C"]);
+        assert_eq!(fly(&mut f, 6000), 1);
+        assert_eq!(f.passed, ["B", "C", "C"]);
+    }
+}
+
+#[test]
+fn unsupported_missed_leg_and_ambiguous_map_fail_before_launch() {
+    let mut p = procedure();
+    let mut map = p.final_legs.pop().unwrap();
+    map.is_missed_approach = true;
+    map.is_map = true;
+    let mut vector = leg(40, "", "VD");
+    vector.is_missed_approach = true;
+    p.missed_legs = Some(vec![map, vector]);
+    p.fly_missed = true;
+    assert!(p.route(110.).err().unwrap().contains("Unsupported VD"));
+    p.missed_legs.as_mut().unwrap()[1].is_map = true;
+    assert!(p.route(110.).err().unwrap().contains("ambiguous MAP"));
+}
+
+#[test]
+fn toga_waits_for_actual_map_passage_and_does_not_start_early() {
+    let mut p = procedure();
+    let mut map = p.final_legs.pop().unwrap();
+    map.is_missed_approach = true;
+    map.is_map = true;
+    map.altitude = Some(50.);
+    let mut hold = leg(40, "C", "HM");
+    hold.is_missed_approach = true;
+    hold.altitude = Some(2000.);
+    hold.hold_course = Some(12.);
+    hold.hold_turn_direction = Some("R".into());
+    p.missed_legs = Some(vec![map, hold]);
+    p.fly_missed = true;
+    let mut f = Flight::new(&p, 2000., 110.).unwrap();
+    f.sequence();
+    f.pos = Position { x: 0., z: 0.03 };
+    assert!(!f.step());
+    assert!(f.toga().is_err());
+    fly(&mut f, 10);
+    assert!(f.pos.z < 0.);
+    assert!(f.waiting_toga());
+    f.toga().unwrap();
+    assert!(f.missed);
+    assert!(f.toga().is_err());
+}
+
+#[test]
+fn course_intercept_needs_two_forward_rays() {
+    let from = Position { x: 0., z: 0. };
+    let fix = Position { x: 2., z: -2. };
+    let p = from.intercept(90., fix, 0.).unwrap();
+    assert!((p.x - 2.).abs() < 1e-6 && p.z.abs() < 1e-6);
+    assert!(from.intercept(270., fix, 0.).is_err());
+    assert!(from.intercept(90., fix, 180.).is_err());
+    assert!(from.intercept(0., fix, 0.).is_err());
 }

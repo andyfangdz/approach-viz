@@ -55,6 +55,12 @@ export function resolveApproachReferences(db: Database.Database, source: Approac
           approach
         );
         const resolved = applyExternalVerticalAngleToApproach(approach, external);
+        const tch = external?.vertical_profile?.tch;
+        if (resolved && option.source === 'cifp' && tch != null && tch.trim()) {
+          if (!Number.isFinite(Number(tch)))
+            throw new Error(`Invalid TCH at ${id} ${option.procedureId}`);
+          resolved.tchFt = Number(tch);
+        }
         const reference: ApproachReference = {
           minimumsSummary: deriveMinimumsSummary(minimumsApproach, source.dtpp_cycle_number),
           missedApproachClimbRequirement: extractMissedApproachClimbRequirement(external),

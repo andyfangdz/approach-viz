@@ -20,6 +20,7 @@ export interface ApproachLeg {
   // B publishes the upper bound first, then the lower bound.
   altitudeLower?: number;
   isMap?: boolean;
+  thresholdElevationFt?: number;
   altitudeConstraint?: '+' | '-' | 'at' | 'between';
   course?: number;
   distance?: number;
@@ -79,6 +80,7 @@ type SliceRange = readonly [start: number, end: number];
 const FIELD = {
   recordType: [0, 1],
   sectionCode: [4, 5],
+  enrouteSubsection: [5, 6],
   airportId: [6, 10],
   subsectionCode: [12, 13],
   // Shared continuation indicator used by several P-subsections.
@@ -97,8 +99,10 @@ const FIELD = {
   runwayId: [13, 18],
   runwayLat: [32, 41],
   runwayLon: [41, 51],
+  runwayElevation: [66, 71],
 
   enrouteWaypointId: [13, 18],
+  enrouteRegion: [19, 21],
   enrouteLat: [32, 41],
   enrouteLon: [41, 51],
   enrouteNameD: [93, 123],
@@ -109,6 +113,8 @@ const FIELD = {
   approachTransitionId: [20, 25],
   approachSequence: [26, 29],
   approachWaypointId: [29, 34],
+  approachFixRegion: [34, 36],
+  approachFixSection: [36, 38],
   approachContinuationNumber: [38, 39],
   approachApplicationType: [39, 40],
   approachDescriptor1: [41, 42],
@@ -464,6 +470,7 @@ function pushApproachLeg(approach: Approach, transitionId: string, leg: Approach
 
 export function parseCIFP(content: string, airportFilter?: string): CIFPData {
   const lines = content.split('\n');
+  const thresholdElevations = new Map<string, number>();
   const data: CIFPData = {
     airports: new Map(),
     waypoints: new Map(),
@@ -510,8 +517,10 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       continue;
     }
 
-    // Terminal waypoints (subsection C).
-    if (sectionCode === 'P' && subsectionCode === 'C') {
+    // Terminal NDBs (PN) use the enroute subsection column. Keep the airport
+    // qualifier so a missed leg cannot resolve to an unrelated enroute beacon.
+    const terminalNdb = sliceField(line, FIELD.enrouteSubsection) === 'N';
+    if (sectionCode === 'P' && (subsectionCode === 'C' || terminalNdb)) {
       const waypointId = trimmedField(line, FIELD.terminalWaypointId);
       const latStr = sliceField(line, FIELD.airportLat);
       const lonStr = sliceField(line, FIELD.airportLon);
@@ -519,7 +528,9 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
         const fullId = `${airportId}_${waypointId}`;
         data.waypoints.set(fullId, {
           id: fullId,
-          name: trimmedField(line, FIELD.terminalWaypointName) || waypointId,
+          name:
+            trimmedField(line, terminalNdb ? FIELD.enrouteNameD : FIELD.terminalWaypointName) ||
+            waypointId,
           lat: parseDMS(latStr),
           lon: parseDMS(lonStr),
           type: 'terminal'
@@ -541,6 +552,8 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
         const lat = parseDMS(latStr);
         const lon = parseDMS(lonStr);
         const fullId = `${airportId}_${runwayId}`;
+        const elevation = parseAltitude(sliceField(line, FIELD.runwayElevation), '')?.value;
+        if (elevation !== undefined) thresholdElevations.set(fullId, elevation);
 
         data.waypoints.set(fullId, {
           id: fullId,
@@ -566,15 +579,21 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       const waypointId = trimmedField(line, FIELD.enrouteWaypointId);
       const latStr = sliceField(line, FIELD.enrouteLat);
       const lonStr = sliceField(line, FIELD.enrouteLon);
-      if (waypointId && isDmsLat(latStr) && isDmsLon(lonStr) && !data.waypoints.has(waypointId)) {
+      if (waypointId && isDmsLat(latStr) && isDmsLon(lonStr)) {
         const nameRange = sectionCode === 'D' ? FIELD.enrouteNameD : FIELD.enrouteNameE;
-        data.waypoints.set(waypointId, {
+        const waypoint: Waypoint = {
           id: waypointId,
           name: trimmedField(line, nameRange) || waypointId,
           lat: parseDMS(latStr),
           lon: parseDMS(lonStr),
           type: 'enroute'
-        });
+        };
+        if (!data.waypoints.has(waypointId)) data.waypoints.set(waypointId, waypoint);
+        // Short NDB identifiers repeat across regions. Retain the DB record the leg names.
+        if (sectionCode === 'D' && sliceField(line, FIELD.enrouteSubsection) === 'B') {
+          const id = `DB:${trimmedField(line, FIELD.enrouteRegion)}:${waypointId}`;
+          data.waypoints.set(id, { ...waypoint, id });
+        }
       }
     }
   }
@@ -671,7 +690,10 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
 
     const leg: ApproachLeg = {
       sequence,
-      waypointId: `${airportId}_${waypointName}`,
+      waypointId:
+        sliceField(line, FIELD.approachFixSection) === 'DB' && waypointName
+          ? `DB:${trimmedField(line, FIELD.approachFixRegion)}:${waypointName}`
+          : `${airportId}_${waypointName}`,
       waypointName,
       pathTerminator,
       altitude: altitude?.value,
@@ -703,6 +725,9 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
   for (const [, approaches] of data.approaches) {
     for (const approach of approaches) {
       const coreLegs = [...approach.finalLegs].sort((a, b) => a.sequence - b.sequence);
+      for (const leg of coreLegs) {
+        if (leg.isMap) leg.thresholdElevationFt = thresholdElevations.get(leg.waypointId);
+      }
       const missedStartIndex = coreLegs.findIndex((leg) => leg.isMissedApproach);
 
       if (missedStartIndex >= 0) {

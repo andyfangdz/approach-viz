@@ -8,6 +8,8 @@ import {
 } from '../../packages/approach-viz-core-wasm/approach_viz_core.js';
 import { Playback, type Start, type Update, type Instruments } from './flight';
 import { Session } from './session';
+import { plateProjection } from './projection';
+import { latLonToLocal } from '../scene/approach-path/coordinates';
 
 const shipped = readFileSync(new URL('../../public/approach_viz_core_bg.wasm', import.meta.url));
 initSync({ module: shipped });
@@ -60,7 +62,9 @@ test('the public WASM sequences the KTEB final, removes guidance and completes e
     assert.equal(events, 1);
     assert.equal(last.guidance, undefined);
     assert.deepEqual(last.passed, ['LEESY', 'DANDY', 'TORBY']);
-    assert.deepEqual(last.findings, []);
+    assert.equal(last.findings.length, 1);
+    assert.equal(last.findings[0].fix, 'DANDY');
+    assert.match(last.findings[0].message, /required 1300/);
     assert.equal(flight.step(), false);
     assert.deepEqual(flight.snapshot(), last);
   } finally {
@@ -205,11 +209,92 @@ test('ATC deadlines, independent readbacks, vector compliance and recorded paths
     for (let i = 0; i < 6000 && !flight.step(); i++) {}
     const report = flight.report();
     assert.equal(report.complete, true);
-    assert.equal(report.score, 100);
+    assert.equal(report.score, 98); // DANDY crossing at 3000 ft.
     assert.equal(report.procedure.length, 4);
     assert.ok(report.track.length > 100);
     assert.equal(report.log.length, 3);
   } finally {
     flight.free();
   }
+});
+
+test('sourced KTEB vertical guidance, missed clearance and terminating circuit through WASM', () => {
+  const parsed = parseCIFP(
+    readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
+  );
+  const missedLegs = parsed.approaches
+    .get('KTEB')
+    ?.find((a) => a.procedureId === 'R06-Y')?.missedLegs;
+  assert.ok(missedLegs);
+  assert.equal(missedLegs[0].thresholdElevationFt, 5);
+  const input = { ...procedure(), missedLegs, flyMissed: true };
+  const missing = new ProcedureFlight(input, 2000, 110);
+  try {
+    assert.throws(() => missing.apply({ ...missing.snapshot().controls, vertical: 'GS' }), /TCH/);
+  } finally {
+    missing.free();
+  }
+  const flight = new ProcedureFlight({ ...input, tchFt: 53, lesson: true }, 2000, 110);
+  try {
+    assert.throws(() => flight.toga(), /MAP/);
+    const initial = flight.snapshot().controls;
+    flight.acknowledge(0);
+    for (let i = 0; i < 250; i++) flight.step();
+    flight.acknowledge(1);
+    flight.apply({ ...initial, headingDeg: 80 });
+    for (let i = 0; i < 250; i++) flight.step();
+    flight.acknowledge(2);
+    flight.apply({ ...initial, lateral: 'NAV', vertical: 'GS' });
+    let entered = false;
+    for (let i = 0; i < 30000; i++) {
+      if (flight.step()) break;
+      if (i % 10 !== 0) continue;
+      const state: Instruments = flight.snapshot();
+      if (state.waitingToga) {
+        assert.equal(state.passed.at(-1), 'RW06');
+        assert.ok(Math.abs(state.altitudeFt - 58) < 20);
+        flight.acknowledge(3);
+        flight.toga();
+      }
+      if (state.guidance?.kind === 'HM') entered = true;
+    }
+    const report = flight.report();
+    assert.ok(entered);
+    assert.equal(report.complete, true);
+    assert.equal(report.score, 100);
+    assert.ok(report.procedure.length > 70);
+    assert.deepEqual(flight.snapshot().passed.slice(-3), ['TEBLE', 'UBUCK', 'UBUCK']);
+  } finally {
+    flight.free();
+  }
+});
+
+test('plate overlays invert a skewed plan viewport and reject singular georeferences', () => {
+  const controlPoints = [
+    { u: 0, v: 0, lat: 40, lon: -75 },
+    { u: 1, v: 0, lat: 40, lon: -74 },
+    { u: 1, v: 1, lat: 41.1, lon: -74.1 },
+    { u: 0, v: 1, lat: 41, lon: -75 }
+  ];
+  const map = plateProjection(
+    { mediaBox: [10, 20, 310, 520], bbox: [20, 120, 220, 420], controlPoints },
+    40,
+    -75
+  );
+  const { x, z } = latLonToLocal(40.525, -74.525, 40, -75);
+  const [u, v] = map.project(x, z);
+  assert.ok(Math.abs(u - 110) < 1e-6 && Math.abs(v - 250) < 1e-6);
+  assert.throws(
+    () =>
+      plateProjection(
+        {
+          mediaBox: [0, 0, 300, 500],
+          bbox: [10, 10, 200, 200],
+          controlPoints: controlPoints.map((p) => ({ ...p, lat: 40 }))
+        },
+        40,
+        -75
+      ),
+    /Degenerate/
+  );
 });

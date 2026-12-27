@@ -121,6 +121,7 @@ test('database materializes a shared vertical profile and reference contract', (
     // SAFETY: the resolver updates the serialized approach written by this test.
     const resolved = JSON.parse(payload.data_json) as SerializedApproach;
     assert.equal(resolved.finalLegs[0].verticalAngleDeg, 3.2);
+    assert.equal(resolved.tchFt, 50);
   } finally {
     db.close();
   }

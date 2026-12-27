@@ -683,6 +683,13 @@ impl ProcedureFlight {
         self.0.step()
     }
 
+    #[wasm_bindgen(getter,js_name=waitingToga)]
+    pub fn waiting_toga(&self) -> bool {
+        self.0.waiting_toga()
+    }
+    pub fn toga(&mut self) -> Result<(), JsValue> {
+        self.0.toga().map_err(JsValue::from)
+    }
     pub fn acknowledge(&mut self, index: usize) {
         self.0.acknowledge(index);
     }

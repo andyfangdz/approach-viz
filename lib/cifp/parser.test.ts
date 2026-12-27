@@ -305,3 +305,25 @@ test('distinguishes the MAP from the missed climb and reads the signed crossing 
   assert.equal(below.verticalAngleDeg, 3.04);
   assert.throws(() => parseCIFP(line.replace('-304', '-3x4')), /vertical angle/);
 });
+
+test('a PN missed-approach beacon resolves in its own airport namespace', () => {
+  const row =
+    'SUSAPNKBRDK3 BR    K3002510HO W N46272383W094012075                       E0030           NARLAREW                         588612108';
+  const beacon = parseCIFP(row).waypoints.get('KBRD_BR');
+  assert.equal(beacon?.type, 'terminal');
+  assert.equal(beacon.name, 'LAREW');
+  assert.ok(beacon.lat > 46 && beacon.lat < 47);
+});
+
+test('regional DB identifiers resolve the named beacon even when a different JN appears first', () => {
+  const data = parseCIFP(
+    [
+      'SUSADB       JN    K5003650HOLW N40105132W085191554                       W0030           NARBALLL                         270371709',
+      'SUSADB       JN    K7002630HOMW N35283000W078253103                       W0090           NARJURLY                         270382208',
+      'SUSAP KJNXK7FI03-Z I      050JN   K7DB0NY  R   DF                                 + 01800                           0 NS   320551711'
+    ].join('\n')
+  );
+  const id = data.approaches.get('KJNX')?.[0].finalLegs[0].waypointId;
+  assert.ok(id);
+  assert.equal(data.waypoints.get(id)?.name, 'JURLY');
+});
