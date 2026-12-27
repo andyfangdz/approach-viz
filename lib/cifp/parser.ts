@@ -19,6 +19,8 @@ export interface ApproachLeg {
   altitude?: number;
   // B publishes the upper bound first, then the lower bound.
   altitudeLower?: number;
+  // Published minimum on an inbound transition reaching this same entry and next fix.
+  entryMinimumFt?: number;
   isMap?: boolean;
   thresholdElevationFt?: number;
   altitudeConstraint?: '+' | '-' | 'at' | 'between';
@@ -43,7 +45,19 @@ export interface ApproachLeg {
   isMissedApproach: boolean;
 }
 
+// ARINC 424 PI localizer or D VOR named by the final segment's recommended navaid.
+export interface NavStation {
+  ident: string;
+  lat: number;
+  lon: number;
+  magVar: number;
+  course: number;
+  widthDeg?: number;
+  fieldElevationFt?: number;
+}
+
 export interface Approach {
+  station?: NavStation;
   airportId: string;
   procedureId: string;
   type: string; // 'ILS', 'LOC', 'RNAV', 'VOR', etc
@@ -396,6 +410,8 @@ function getProcedureType(procId: string): ProcedureIdent {
   const typeChar = procId[0];
   const runway = procId.slice(1).trim();
 
+  if (procId.startsWith('LBC-')) return { type: 'LOC/BC', runway };
+  if (procId.startsWith('LDA-')) return { type: 'LDA', runway };
   switch (typeChar) {
     case 'I':
       return { type: 'ILS', runway };
@@ -416,7 +432,7 @@ function getProcedureType(procId: string): ProcedureIdent {
     case 'D':
       return { type: 'VOR/DME', runway };
     case 'P':
-      return { type: 'LDA', runway };
+      return { type: 'GPS', runway };
     case 'B':
       return { type: 'LOC/BC', runway };
     case 'Q':
@@ -470,6 +486,8 @@ function pushApproachLeg(approach: Approach, transitionId: string, leg: Approach
 
 export function parseCIFP(content: string, airportFilter?: string): CIFPData {
   const lines = content.split('\n');
+  const localizers = new Map<string, NavStation>();
+  const vors = new Map<string, Omit<NavStation, 'course'>>();
   const thresholdElevations = new Map<string, number>();
   const data: CIFPData = {
     airports: new Map(),
@@ -514,6 +532,31 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
           magVar: parseMagneticVariation(sliceField(line, FIELD.airportMagVar), airportId)
         });
       }
+      continue;
+    }
+
+    if (sectionCode === 'P' && subsectionCode === 'I' && line[21] === '0') {
+      const ident = line.slice(13, 17).trim();
+      const course = line.slice(51, 55);
+      const width = line.slice(83, 87);
+      if (
+        !ident ||
+        !/^\d{4}$/.test(course) ||
+        !/^\d{4}$/.test(width) ||
+        Number(width) === 0 ||
+        !isDmsLat(line.slice(32, 41)) ||
+        !isDmsLon(line.slice(41, 51))
+      ) {
+        throw new Error('Invalid CIFP localizer at ' + airportId);
+      }
+      localizers.set(airportId + ':' + ident, {
+        ident,
+        lat: parseDMS(line.slice(32, 41)),
+        lon: parseDMS(line.slice(41, 51)),
+        magVar: parseMagneticVariation(line.slice(90, 95), ident),
+        course: Number(course) / 10,
+        widthDeg: Number(width) / 100
+      });
       continue;
     }
 
@@ -580,6 +623,14 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       const latStr = sliceField(line, FIELD.enrouteLat);
       const lonStr = sliceField(line, FIELD.enrouteLon);
       if (waypointId && isDmsLat(latStr) && isDmsLon(lonStr)) {
+        if (sectionCode === 'D' && line[5] === ' ' && line[27] === 'V') {
+          vors.set(line.slice(19, 21) + ':' + waypointId, {
+            ident: waypointId,
+            lat: parseDMS(latStr),
+            lon: parseDMS(lonStr),
+            magVar: parseMagneticVariation(line.slice(74, 79), waypointId)
+          });
+        }
         const nameRange = sectionCode === 'D' ? FIELD.enrouteNameD : FIELD.enrouteNameE;
         const waypoint: Waypoint = {
           id: waypointId,
@@ -732,6 +783,21 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       ambiguousMissedAltitude.add(leg);
     }
     const approach = getOrCreateApproach(data, airportId, procedureId);
+    if (leg.isMap) {
+      const ident = line.slice(50, 54).trim();
+      const section = line.slice(78, 80);
+      if (section === 'PI') {
+        const station = localizers.get(airportId + ':' + ident);
+        if (station)
+          approach.station = {
+            ...station,
+            fieldElevationFt: data.airports.get(airportId)?.elevation
+          };
+      } else if (section === 'D ' && course !== undefined) {
+        const station = vors.get(line.slice(54, 56) + ':' + ident);
+        if (station) approach.station = { ...station, course };
+      }
+    }
     pushApproachLeg(approach, transitionId, leg);
     legIndex.set(legKey, leg);
   }
@@ -768,6 +834,24 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
 
       for (const [, legs] of approach.transitions) {
         legs.sort((a, b) => a.sequence - b.sequence);
+      }
+      // A short transition can start with an unqualified IF (e.g. APART).
+      // Reuse only an unambiguous floor at the same join on a longer transition.
+      for (const [, [entry, next]] of approach.transitions) {
+        if (entry?.pathTerminator !== 'IF' || entry.altitude !== undefined || !next) continue;
+        const floors = new Set<number>();
+        for (const legs of approach.transitions.values()) {
+          legs.forEach((l, i) => {
+            if (
+              l.waypointId === entry.waypointId &&
+              legs[i + 1]?.waypointId === next.waypointId &&
+              l.altitudeConstraint === '+' &&
+              l.altitude !== undefined
+            )
+              floors.add(l.altitude);
+          });
+        }
+        if (floors.size === 1) entry.entryMinimumFt = [...floors][0];
       }
     }
   }

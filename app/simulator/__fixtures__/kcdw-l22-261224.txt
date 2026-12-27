@@ -1,0 +1,24 @@
+SUSAD        SBJ   K6011290VDLW N40345896W074443045    N40345896W074443045W0100001891     NARSOLBERG                       258252609
+SUSAP KCDWK6ACDW     0     045YHN40523081W074165286W013000172         1800018000C    MNAR    ESSEX COUNTY                  464422109
+SUSAP KCDWK6CAPART K60    W     N41052814W074152179                       W0124     NAR           APART                    464432605
+SUSAP KCDWK6CDOWDY K60    C     N41004710W074103809                       W0125     NAR           DOWDY                    464442504
+SUSAP KCDWK6CFAAIR K60    C     N40572253W074131190                       W0124     NAR           FAAIR                    464452605
+SUSAP KCDWK6CKOLLI K60    C     N40544713W074150853                       W0124     NAR           KOLLI                    464482504
+SUSAP KCDWK6FL22   AAPART 010APARTK6PC0E  A    IF                                             18000                 0 PS   465292010
+SUSAP KCDWK6FL22   AAPART 020DOWDYK6PC0EE B 010TF ICDWK6      04260101        PI  + 02400                           0 PS   465302208
+SUSAP KCDWK6FL22   AWELDD 010WELDDK6PC0E  A    IF                                             18000                 0 PS   465312010
+SUSAP KCDWK6FL22   AWELDD 020APARTK6PC0E    010TF                                 + 03000                           0 PS   465322010
+SUSAP KCDWK6FL22   AWELDD 030DOWDYK6PC0EE B 010TF ICDWK6      04260101        PI  + 02400                           0 PS   465332208
+SUSAP KCDWK6FL22   AZEZEE 010ZEZEEK6PC0E  A    IF                                             18000                 0 PS   465341606
+SUSAP KCDWK6FL22   AZEZEE 020WELDDK6PC0E    010TF                                 + 03000                           0 PS   465351907
+SUSAP KCDWK6FL22   AZEZEE 030APARTK6PC0E    010TF                                 + 03000                           0 PS   465362010
+SUSAP KCDWK6FL22   AZEZEE 040DOWDYK6PC0EE B 010TF ICDWK6      04260101        PI  + 02400                           0 PS   465372208
+SUSAP KCDWK6FL22   L      010DOWDYK6PC0E  I    IF ICDWK6      04260101        PI  + 02400     18000                 0 NS   465381606
+SUSAP KCDWK6FL22   L      020FAAIRK6PC0E  F    CF ICDWK6      0426006222300039PI  + 02000                 TEB   K6D 0 NS   465391606
+SUSAP KCDWK6FL22   L      021KOLLIK6PC0E S     CF ICDWK6      0426003222300030PI  + 01000             -310          0 NS   465401606
+SUSAP KCDWK6FL22   L      030RW22 K6PG0GY M    CF ICDWK6      0426000822300024PI    00230             -310          0 NS   465412208
+SUSAP KCDWK6FL22   L      040         0  M     CA                     2226        + 00600                           0 NS   465421606
+SUSAP KCDWK6FL22   L      050SBJ  K6D 0VY  R   DF                                 + 02200                           0 NS   465432306
+SUSAP KCDWK6FL22   L      060SBJ  K6D 0VE  R   HM                     0610T010    + 02200                           0 NS   465442306
+SUSAP KCDWK6GRW22    0045522230 N40524188W074164241         +0020000172013558080RICDW0                                     465912109
+SUSAP KCDWK6IICDW0   010935RW22 N40520080W0741713162226                   0365     0600   W0130                            465931206

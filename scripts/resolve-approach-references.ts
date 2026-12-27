@@ -55,6 +55,10 @@ export function resolveApproachReferences(db: Database.Database, source: Approac
           approach
         );
         const resolved = applyExternalVerticalAngleToApproach(approach, external);
+        if (resolved && option.source === 'cifp' && external) {
+          resolved.chartName = external.name;
+          resolved.minima = external.minimums.map((m) => m.minimums_type);
+        }
         const tch = external?.vertical_profile?.tch;
         if (resolved && option.source === 'cifp' && tch != null && tch.trim()) {
           if (!Number.isFinite(Number(tch)))

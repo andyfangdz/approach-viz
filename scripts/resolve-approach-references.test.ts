@@ -122,6 +122,8 @@ test('database materializes a shared vertical profile and reference contract', (
     const resolved = JSON.parse(payload.data_json) as SerializedApproach;
     assert.equal(resolved.finalLegs[0].verticalAngleDeg, 3.2);
     assert.equal(resolved.tchFt, 50);
+    assert.deepEqual(resolved.minima, ['LPV']);
+    assert.equal(resolved.chartName, external.name);
   } finally {
     db.close();
   }
@@ -194,4 +196,17 @@ test('reference-only airports materialize minimums and plates without CIFP geome
   } finally {
     db.close();
   }
+});
+
+test('same runway alone cannot supply a chart or guidance from another variant or aid', () => {
+  const y = { ...approach, type: 'ILS', runway: '06-Y', procedureId: 'I06-Y' };
+  const option = { ...y, source: 'cifp' as const };
+  const z = { ...external, runway: 'RW06', name: 'ILS Z OR LOC Z RWY 06', types: ['ILS', 'LOC'] };
+  assert.equal(findSelectedExternalApproach([z], option, y), null);
+  const right = { ...z, name: 'ILS Y OR LOC RWY 06' };
+  assert.equal(findSelectedExternalApproach([z, right], option, y), right);
+  assert.equal(
+    findSelectedExternalApproach([z], option, { ...y, type: 'RNAV', runway: '06' }),
+    null
+  );
 });
