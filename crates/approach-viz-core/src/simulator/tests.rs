@@ -383,3 +383,6 @@ fn missed_targets_preserve_both_bounds_and_do_not_descend_to_a_lower_minimum() {
     l.altitude = None;
     assert!(l.restriction(None).is_err());
 }
+
+#[path = "controller_tests.rs"]
+mod controllers;

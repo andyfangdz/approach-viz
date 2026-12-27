@@ -2,11 +2,13 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Airport, Waypoint } from '@/lib/cifp/parser';
 import type { ApproachPlate, SerializedApproach } from '@/lib/types';
-import { RATES, type Controls, type Update } from './flight';
+import { RATES, type Unit } from './flight';
 import { elapsed, Instruments } from './Instruments';
+import { Autopilot } from './Autopilot';
 import { Session } from './session';
 import { Plate } from './Plate';
 import './simulator.css';
+import './autopilot.css';
 
 const Replay = lazy(() => import('./Replay'));
 
@@ -31,91 +33,6 @@ function Field({
   );
 }
 
-function Autopilot({ session, flight }: { session: Session; flight: Update }) {
-  const c = flight.controls;
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        const lateral = form.get('lateral');
-        const vertical = form.get('vertical');
-        if (
-          (lateral !== 'HDG' && lateral !== 'NAV' && lateral !== 'LOC') ||
-          (vertical !== 'ALT' && vertical !== 'VS' && vertical !== 'GS')
-        )
-          throw new Error('Invalid autopilot mode');
-        const number = (key: keyof Controls) => {
-          const raw = form.get(key);
-          if (raw === null || raw === '') throw new Error(`Missing ${key}`);
-          return Number(raw);
-        };
-        session.send({
-          type: 'apply',
-          controls: {
-            lateral,
-            vertical,
-            headingDeg: number('headingDeg'),
-            altitudeFt: number('altitudeFt'),
-            vsFpm: number('vsFpm'),
-            speedKt: number('speedKt'),
-            windFromDeg: number('windFromDeg'),
-            windKt: number('windKt'),
-            assignedFt: c.assignedFt
-          }
-        });
-      }}
-    >
-      <div className="sim-row">
-        <div className="sim-modes" role="group" aria-label="Lateral mode">
-          {['HDG', 'NAV', 'LOC'].map((mode) => (
-            <label key={mode}>
-              <input type="radio" name="lateral" value={mode} defaultChecked={c.lateral === mode} />
-              {mode}
-            </label>
-          ))}
-        </div>
-        <div className="sim-modes" key={c.vertical} role="group" aria-label="Vertical mode">
-          {['ALT', 'VS', 'GS'].map((mode) => (
-            <label key={mode}>
-              <input
-                type="radio"
-                name="vertical"
-                disabled={
-                  mode === 'GS' && Boolean(flight.gsError || flight.missed || flight.waitingToga)
-                }
-                value={mode}
-                defaultChecked={c.vertical === mode}
-              />
-              {mode}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className="sim-fields">
-        <Field label="SPD kt" name="speedKt" value={c.speedKt} min={60} max={300} />
-        <Field label="HDG °M" name="headingDeg" value={c.headingDeg} min={0} max={360} />
-        <Field label="ALT ft" name="altitudeFt" value={c.altitudeFt} min={-1000} max={40000} />
-        <Field label="VS fpm" name="vsFpm" value={c.vsFpm} min={-3000} max={3000} />
-      </div>
-      <div className="sim-fields">
-        <Field label="Wind from °M" name="windFromDeg" value={c.windFromDeg} min={0} max={360} />
-        <Field label="Wind kt" name="windKt" value={c.windKt} min={0} max={50} />
-      </div>
-      {flight.inputError && <p role="alert">{flight.inputError}</p>}
-      <button className="sim-apply">Apply autopilot</button>
-      <small>
-        Wind {c.windKt ? `${c.windFromDeg}°M / ${c.windKt} kt` : 'calm'} ·{' '}
-        {flight.messageId === 2
-          ? flight.gsError
-            ? 'Published crossings'
-            : 'Vertical profile'
-          : `Assigned ${c.assignedFt} ft MSL`}
-      </small>
-    </form>
-  );
-}
-
 export function Simulator({
   airport,
   approach,
@@ -136,6 +53,7 @@ export function Simulator({
   const [glass, setGlass] = useState(false),
     [gps, setGps] = useState(true),
     [replay, setReplay] = useState(false);
+  const [unit, setUnit] = useState<Unit>('Kap140');
   const [flyMissed, setFlyMissed] = useState(true);
   const [transition, setTransition] = useState('');
   const selected = approach.transitions.find(([name]) => name === transition)?.[1];
@@ -187,6 +105,7 @@ export function Simulator({
               const data = new FormData(e.currentTarget);
               session.start({
                 lesson: true,
+                controller: { unit, approach: approach.type },
                 refLat: airport.lat,
                 refLon: airport.lon,
                 magVar: airport.magVar,
@@ -202,6 +121,25 @@ export function Simulator({
             }}
           >
             <small>FLIGHT BRIEFING</small>
+            <div className="sim-row">
+              <strong>Autopilot</strong>
+              <div role="group" aria-label="Autopilot">
+                <button
+                  type="button"
+                  aria-pressed={unit === 'Kap140'}
+                  onClick={() => setUnit('Kap140')}
+                >
+                  KAP 140
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={unit === 'Gfc500'}
+                  onClick={() => setUnit('Gfc500')}
+                >
+                  GFC 500
+                </button>
+              </div>
+            </div>
             <h2>Vectors to the {approach.type} approach</h2>
             <select
               aria-label="Route"
@@ -248,9 +186,10 @@ export function Simulator({
               within 20 seconds. Pause to review or adjust your controls.
             </p>
             <p>
-              Training vectors begin before the first fix. Use GS when cleared and available. At the
-              MAP, acknowledge the missed clearance and select TOGA. Use a slower rate near calls.
-              Your score covers tracking, altitude, readbacks, compliance and completion.
+              Start coupled in HDG and ALT. Select APR when cleared and manage step-downs until
+              vertical capture. At the MAP, acknowledge the missed clearance and select TOGA. Use a
+              slower rate near calls. Your score covers tracking, altitude, readbacks, compliance
+              and completion.
             </p>
             <button className="sim-apply">Start paused</button>
           </form>
@@ -368,14 +307,10 @@ export function Simulator({
                 TOGA · Fly missed
               </button>
             ) : (
-              <Autopilot
-                key={f.missed ? f.controls.assignedFt : 'final'}
-                session={session}
-                flight={f}
-              />
+              <Autopilot session={session} flight={f} />
             )}
             {f.gsError && <small>GS unavailable · {f.gsError}</small>}
-            <div className="sim-row">
+            <div className="sim-row playback">
               <button
                 className="run"
                 onClick={() => session.send({ type: f.running ? 'pause' : 'run' })}

@@ -32,7 +32,70 @@ export interface Report {
     met: boolean;
   }[];
 }
+export type Unit = 'Kap140' | 'Gfc500';
+export type PanelKey =
+  | 'AP'
+  | 'FD'
+  | 'YD'
+  | 'LVL'
+  | 'HDG'
+  | 'TRK'
+  | 'NAV'
+  | 'APR'
+  | 'REV'
+  | 'ALT'
+  | 'VS'
+  | 'IAS'
+  | 'VNAV'
+  | 'ARM'
+  | 'BARO'
+  | 'Units'
+  | 'HoldUp'
+  | 'HoldDown'
+  | 'Release'
+  | 'Up'
+  | 'Down'
+  | 'SyncHeading'
+  | 'SyncAltitude'
+  | 'AutoCourse';
+export type Action =
+  | PanelKey
+  | { Heading: number }
+  | { Course: number }
+  | { Altitude: number }
+  | { TurnHeading: number }
+  | { TurnAltitude: number }
+  | { Power: number }
+  | { WindFrom: number }
+  | { Wind: number };
+export interface Panel {
+  unit: Unit;
+  ap: boolean;
+  fd: boolean;
+  yd: boolean;
+  source: 'LOC' | 'GPS' | 'VOR' | 'BC' | 'NAV';
+  armed?: 'NAV' | 'APR' | 'REV';
+  coupled?: 'NAV' | 'APR' | 'REV';
+  glide?: 'GS' | 'GP';
+  altArmed: boolean;
+  glideArmed: boolean;
+  vnavArmed: boolean;
+  course?: number;
+  baro: number;
+  hpa: boolean;
+  baroTicks: number;
+  vsTicks: number;
+  disconnectTicks: number;
+  captureTicks: number;
+  reached: boolean;
+  alert: boolean;
+  pitch: number;
+  ias: number;
+  holdFt: number;
+  trimFt: number;
+}
 export interface Start {
+  controller?: { unit: Unit; approach: string };
   lesson?: boolean;
   missedLegs?: ApproachLeg[];
   tchFt?: number;
@@ -48,8 +111,8 @@ export interface Start {
 }
 
 export interface Controls {
-  lateral: 'HDG' | 'NAV' | 'LOC';
-  vertical: 'ALT' | 'VS' | 'GS';
+  lateral: 'LVL' | 'ROL' | 'TRK' | 'HDG' | 'NAV' | 'LOC';
+  vertical: 'PIT' | 'ALTS' | 'LVL' | 'IAS' | 'VNAV' | 'GP' | 'ALT' | 'VS' | 'GS';
   headingDeg: number;
   altitudeFt: number;
   vsFpm: number;
@@ -60,6 +123,8 @@ export interface Controls {
 }
 
 export interface Instruments {
+  panel?: Panel;
+  director?: [number, number];
   deviationFt?: number;
   waitingToga: boolean;
   missed: boolean;
@@ -99,7 +164,7 @@ export type Command =
   | { type: 'toga' }
   | { type: 'rate'; rate: number }
   | { type: 'ack'; index: number }
-  | { type: 'apply'; controls: Controls };
+  | { type: 'control'; action: Action };
 
 export const RATES = [0.5, 1, 1.5, 2, 3, 5, 10, 30, 60];
 

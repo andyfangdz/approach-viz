@@ -1,4 +1,6 @@
 //! Fixed-step, point-mass procedure trainer in the scene's east/south NM frame.
+mod autopilot;
+pub use autopilot::{Action, Panel, Unit};
 mod lesson;
 mod route;
 use lesson::{Lesson, Transmission};
@@ -15,6 +17,9 @@ const TURN_DEG_PER_SEC: f64 = 3.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 pub enum Lateral {
+    ROL,
+    TRK,
+    LVL,
     HDG,
     NAV,
     LOC,
@@ -23,6 +28,12 @@ pub enum Lateral {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "wasm", derive(serde::Serialize, serde::Deserialize))]
 pub enum Vertical {
+    PIT,
+    IAS,
+    ALTS,
+    VNAV,
+    GP,
+    LVL,
     ALT,
     VS,
     GS,
@@ -113,6 +124,8 @@ pub struct Snapshot<'a> {
     pub vs_fpm: f64,
     pub speed_kt: f64,
     pub controls: Controls,
+    pub panel: Option<Panel>,
+    pub director: Option<[f64; 2]>,
     pub guidance: Option<Guidance<'a>>,
     pub passed: &'a [String],
     pub findings: &'a [Finding],
@@ -148,7 +161,7 @@ pub struct MissedCrossing {
     pub met: bool,
 }
 
-// Same fixed-step capture for the autopilot, the independent assigned
+// Same fixed-step capture for headless flights, the independent assigned
 // altitude reference, and the vertical-only check of unsupported routes.
 fn climb_tick(altitude: f64, target: f64) -> f64 {
     let step = route::CLIMB_FPM * DT / 60.;
@@ -199,6 +212,7 @@ impl Procedure {
 }
 
 pub struct Flight {
+    panel: Option<Panel>,
     cursor: usize,
     waiting_toga: bool,
     missed: bool,
@@ -269,6 +283,7 @@ impl Flight {
         };
         controls.validate()?;
         let mut flight = Self {
+            panel: None,
             cursor: 1,
             waiting_toga: false,
             missed: false,
@@ -303,6 +318,15 @@ impl Flight {
 
     pub fn apply(&mut self, controls: Controls) -> Result<(), String> {
         controls.validate()?;
+        if self.panel.is_some()
+            || !matches!(
+                controls.vertical,
+                Vertical::ALT | Vertical::VS | Vertical::GS
+            )
+            || !matches!(controls.lateral, Lateral::NAV | Lateral::LOC | Lateral::HDG)
+        {
+            return Err("Use controller events for panel flights".into());
+        }
         if controls.vertical == Vertical::GS {
             if let Some(error) = &self.route.glide_error {
                 return Err(error.clone());
@@ -339,15 +363,7 @@ impl Flight {
             waiting_toga: self.waiting_toga,
             missed: self.missed,
             gs_error: self.route.glide_error.as_deref(),
-            deviation_ft: self
-                .active()
-                .and_then(|leg| {
-                    leg.reference(
-                        leg.guidance(self.pos, self.mag_var, self.cursor)
-                            .distance_nm,
-                    )
-                })
-                .map(|target| self.altitude - target),
+            deviation_ft: self.deviation(),
             transmission: self.lesson.log.last(),
             message_id: self.lesson.log.len().saturating_sub(1),
             bank_deg: self.bank,
@@ -358,9 +374,15 @@ impl Flight {
             vs_fpm: self.vs,
             speed_kt: self.speed,
             controls: self.controls,
-            guidance: self
-                .active()
-                .map(|leg| leg.guidance(self.pos, self.mag_var, self.cursor)),
+            panel: self.panel,
+            director: self.director_cue(),
+            guidance: self.active().map(|leg| {
+                let mut g = leg.guidance(self.pos, self.mag_var, self.cursor);
+                if let Some(course) = self.panel.and_then(|p| p.course) {
+                    g.course_deg = course;
+                }
+                g
+            }),
             findings: &self.findings,
             passed: &self.passed,
             pose: [
@@ -375,7 +397,14 @@ impl Flight {
 
     fn desired_heading(&self, leg: &Leg) -> f64 {
         let c = self.controls;
+        if let Some(target) = self
+            .panel
+            .and_then(|p| p.heading(c, self.heading, self.speed))
+        {
+            return target;
+        }
         let lookahead = match c.lateral {
+            Lateral::ROL | Lateral::TRK | Lateral::LVL => unreachable!(),
             Lateral::HDG => return c.heading_deg,
             Lateral::NAV => 0.9,
             Lateral::LOC => 0.5,
@@ -397,9 +426,17 @@ impl Flight {
             }
             self.pos.bearing(target) - self.mag_var
         } else if guidance.distance_nm > 0. {
-            guidance.course_deg
-                - guidance
-                    .xtk_nm
+            let course = self
+                .panel
+                .and_then(Panel::selected_course)
+                .unwrap_or(guidance.course_deg);
+            let sense = if self.panel.is_some_and(Panel::reverse) {
+                -1.
+            } else {
+                1.
+            };
+            course
+                - (sense * guidance.xtk_nm)
                     .atan2(guidance.distance_nm.min(lookahead))
                     .to_degrees()
         } else {
@@ -412,7 +449,9 @@ impl Flight {
     fn move_aircraft(&mut self, target: f64) {
         let c = self.controls;
         let mut turn = normalize_heading(target - self.heading + 180.) - 180.;
-        if !self.waiting_toga && (turn.abs() < 8. || c.lateral == Lateral::HDG) {
+        if self.panel.is_some_and(|p| !p.ap)
+            || !self.waiting_toga && (turn.abs() < 8. || c.lateral == Lateral::HDG)
+        {
             self.turn = None;
         }
         match self.turn.as_deref().filter(|_| !self.waiting_toga) {
@@ -430,7 +469,11 @@ impl Flight {
             .atan()
             .to_degrees();
         self.heading = normalize_heading(self.heading + rate * DT);
-        self.speed += (c.speed_kt - self.speed).clamp(-2. * DT, 2. * DT);
+        let speed_target = self
+            .panel
+            .map_or(c.speed_kt, |p| p.speed_target(c, self.vs))
+            .clamp(60., 300.);
+        self.speed += (speed_target - self.speed).clamp(-2. * DT, 2. * DT);
         let (east, north) = (self.heading + self.mag_var).to_radians().sin_cos();
         let (from_east, from_north) = (c.wind_from_deg + self.mag_var).to_radians().sin_cos();
         self.track = normalize_heading(
@@ -441,6 +484,10 @@ impl Flight {
         self.pos.x += (self.speed * east - c.wind_kt * from_east) * DT / 3600.;
         self.pos.z -= (self.speed * north - c.wind_kt * from_north) * DT / 3600.;
 
+        if let Some(p) = self.panel {
+            self.panel_vertical(p);
+            return;
+        }
         if c.vertical == Vertical::GS {
             let leg = self.active().expect("active GS leg");
             let distance = leg
@@ -464,7 +511,7 @@ impl Flight {
         self.vs = match c.vertical {
             Vertical::ALT => (delta * 6.).clamp(-1200., 1200.),
             Vertical::VS => c.vs_fpm,
-            Vertical::GS => unreachable!(),
+            _ => unreachable!(),
         };
         let change = self.vs * DT / 60.;
         if delta.abs() <= change.abs().max(0.5) {
@@ -498,6 +545,7 @@ impl Flight {
         self.controls.assigned_ft = target;
         self.controls.vertical = Vertical::ALT;
         self.controls.lateral = Lateral::NAV;
+        self.sync_missed();
     }
 
     pub fn waiting_toga(&self) -> bool {
@@ -555,6 +603,7 @@ impl Flight {
             self.controls.altitude_ft = self.altitude;
             self.controls.lateral = Lateral::HDG;
             self.controls.heading_deg = self.heading;
+            self.sync_missed();
             if !self.lesson.log.is_empty() {
                 // One clearance and readback, even if a short leg sequences
                 // before the acknowledgement deadline.
@@ -575,10 +624,15 @@ impl Flight {
 
     /// One decisecond. Completion is a single edge at the last fix.
     pub fn step(&mut self) -> bool {
-        let Some(leg) = self.active() else {
+        if self.active().is_none() {
             return false;
+        }
+        self.panel_tick();
+        let target = if self.panel.is_some_and(|p| !p.ap) {
+            self.heading
+        } else {
+            self.desired_heading(self.active().unwrap())
         };
-        let target = self.desired_heading(leg);
         self.move_aircraft(target);
         self.ticks += 1;
         let leg = &self.route.legs[self.passed.len()];

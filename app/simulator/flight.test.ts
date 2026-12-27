@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Autopilot } from './Autopilot';
 import { parseCIFP } from '@/lib/cifp/parser';
 import {
   initSync,
@@ -299,7 +302,7 @@ test('plate overlays invert a skewed plan viewport and reject singular georefere
   );
 });
 
-test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', () => {
+function ktebIls() {
   const raw = readFileSync(
     new URL('./__fixtures__/kteb-i06-z-261224.txt', import.meta.url),
     'utf8'
@@ -321,7 +324,11 @@ test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', (
     ]
   );
   // Same airport, fixes and runway as the R06-Y fixture for this cycle.
-  const input = { ...procedure(), finalLegs, missedLegs, flyMissed: true, lesson: true, tchFt: 53 };
+  return { ...procedure(), finalLegs, missedLegs, flyMissed: true, lesson: true, tchFt: 53 };
+}
+
+test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', () => {
+  const input = ktebIls();
   for (const bust of [false, true]) {
     const flight = new ProcedureFlight(input, 2000, 110);
     try {
@@ -382,3 +389,174 @@ test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', (
     }
   }
 });
+
+function face(flight: ProcedureFlight) {
+  const raw: Instruments & { pose: number[] } = flight.snapshot();
+  const update = { ...raw, pose: new Float64Array(raw.pose), running: false, rate: 1 };
+  return renderToStaticMarkup(createElement(Autopilot, { flight: update, session: new Session() }));
+}
+
+test('KAP panel keys and rotary events cross the shipped WASM boundary', () => {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    flight.install('Kap140', 'RNAV');
+    const markup = face(flight);
+    for (const label of ['AP', 'HDG', 'NAV', 'APR', 'REV', 'ALT', 'UP', 'DN', 'ARM', 'BARO'])
+      assert.ok(markup.includes('>' + label + '<'));
+    assert.doesNotMatch(markup, />IAS<|>VS<|>VNAV</);
+    assert.match(markup, /Power · kt/);
+    flight.control('BARO');
+    flight.control({ TurnAltitude: 1 });
+    assert.match(face(flight), /29.93/);
+    flight.control('Units');
+    assert.match(face(flight), /HPA/);
+    for (let i = 0; i < 31; i++) flight.step();
+    flight.control({ TurnAltitude: -5 });
+    flight.control('ALT');
+    flight.control('Down');
+    flight.control({ Power: 115 });
+    const snapshot: Instruments = flight.snapshot();
+    assert.equal(snapshot.controls.altitudeFt, 2500);
+    assert.equal(snapshot.controls.speedKt, 115);
+    assert.equal(snapshot.controls.vsFpm, -100);
+    assert.match(face(flight), /ALT ARM/);
+    assert.throws(() => flight.control('IAS'), /Unsupported/);
+    assert.throws(() => flight.control({ Power: 500 }), /Airspeed/);
+    assert.deepEqual(flight.snapshot(), snapshot);
+  } finally {
+    flight.free();
+  }
+});
+
+test('GFC controller has two sync knobs, independent FD, IAS, wheel and level recovery', () => {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    flight.install('Gfc500', 'RNAV');
+    const markup = face(flight);
+    for (const label of [
+      'AP',
+      'FD',
+      'YD',
+      'HDG',
+      'TRK',
+      'NAV',
+      'APR',
+      'ALT',
+      'VS',
+      'IAS',
+      'VNAV',
+      'LVL',
+      'DN',
+      'UP'
+    ])
+      assert.ok(markup.includes('>' + label + '<'));
+    assert.doesNotMatch(markup, />REV<|>BARO</);
+    flight.control({ TurnHeading: 20 });
+    flight.control({ TurnAltitude: 5 });
+    flight.control('IAS');
+    flight.control('Up');
+    assert.match(face(flight), /109 KT/);
+    flight.control('SyncHeading');
+    flight.control('SyncAltitude');
+    flight.control('AP');
+    flight.control('YD');
+    const snapshot: Instruments = flight.snapshot();
+    assert.equal(snapshot.controls.headingDeg, 60);
+    assert.equal(snapshot.controls.altitudeFt, 3000);
+    assert.equal(snapshot.panel?.fd, true);
+    assert.equal(snapshot.panel?.ap, false);
+    assert.equal(snapshot.panel?.yd, true);
+    assert.ok(snapshot.director);
+    flight.control('LVL');
+    const level: Instruments = flight.snapshot();
+    assert.equal(level.controls.vertical, 'LVL');
+    assert.equal(level.controls.lateral, 'LVL');
+    assert.equal(level.panel?.ap, true);
+    assert.equal(level.panel?.altArmed, false);
+  } finally {
+    flight.free();
+  }
+});
+
+for (const unit of ['Kap140', 'Gfc500'] as const) {
+  test(`${unit} captures each KTEB missed preselect and grades a pilot override at TEBLE`, () => {
+    for (const bust of [false, true]) {
+      const flight = new ProcedureFlight(ktebIls(), 2000, 110);
+      try {
+        flight.install(unit, 'ILS');
+        const modes = new Map<string, Set<string>>();
+        let descendedAtLeesy = false;
+        for (let i = 0; i < 30000; i++) {
+          if (i % 10 === 0) {
+            const s: Instruments = flight.snapshot();
+            if (s.transmission?.acknowledgedS === undefined) flight.acknowledge(s.messageId);
+            if (i === 250) flight.control({ Heading: 80 });
+            if (i === 500) {
+              flight.control('APR');
+              if (unit === 'Gfc500') {
+                flight.control({ Altitude: 1300 });
+                flight.control('VNAV');
+              }
+            }
+            if (unit === 'Kap140') {
+              if (i === 800) {
+                for (const event of [{ Altitude: 1700 }, 'ALT', 'Down', 'Down'])
+                  flight.control(event);
+              }
+              if (!descendedAtLeesy && s.passed.includes('LEESY')) {
+                descendedAtLeesy = true;
+                for (const event of [{ Altitude: 1300 }, 'ALT', 'Down', 'Down', 'Down'])
+                  flight.control(event);
+              }
+            }
+            if (s.waitingToga) flight.toga();
+            if (s.missed) {
+              const kind = s.guidance!.kind;
+              const c = s.controls;
+              assert.equal(s.panel?.coupled, 'NAV');
+              if (!modes.has(kind)) {
+                modes.set(kind, new Set());
+                assert.equal(c.altitudeFt, c.assignedFt);
+                if (kind === 'DF' && bust) flight.control({ Altitude: 2200 });
+              }
+              modes.get(kind)!.add(c.vertical);
+              assert.equal(s.panel?.altArmed, c.vertical === 'VS');
+            }
+          }
+          if (flight.step()) break;
+        }
+        const capture = unit === 'Kap140' ? ['VS', 'ALT'] : ['VS', 'ALTS', 'ALT'];
+        for (const kind of ['CA', 'DF', 'TF']) assert.deepEqual([...modes.get(kind)!], capture);
+        assert.deepEqual([...modes.get('HM')!], ['ALT']);
+        const report: Report = flight.report();
+        assert.ok(report.complete);
+        const teble = bust ? 2200 : 2000;
+        assert.deepEqual(
+          report.missedCrossings.map((c) => [
+            c.kind,
+            c.assignedFt,
+            c.selectedFt,
+            c.altitudeFt,
+            c.met
+          ]),
+          [
+            ['CA', 1000, 1000, 1000, true],
+            ['DF', 2000, teble, teble, !bust],
+            ['TF', 3000, 3000, 3000, true],
+            ['HM', 3000, 3000, 3000, true]
+          ]
+        );
+        assert.equal(report.altitude, bust ? 8 : 10);
+        assert.equal(report.log.at(-1)?.violation, bust);
+        const end: Instruments = flight.snapshot();
+        assert.equal(
+          end.findings.some((f) => f.fix === 'TEBLE' && f.message.includes('required ≤2000 ft')),
+          bust
+        );
+        if (!bust) assert.deepEqual(end.findings, []);
+      } finally {
+        flight.free();
+      }
+    }
+  });
+}

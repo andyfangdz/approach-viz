@@ -683,6 +683,18 @@ impl ProcedureFlight {
             .map_err(|e| js_err("Cannot fly procedure", e))
     }
 
+    pub fn install(&mut self, unit: JsValue, approach: &str) -> Result<(), JsValue> {
+        let unit =
+            serde_wasm_bindgen::from_value(unit).map_err(|e| js_err("Invalid controller", e))?;
+        self.0.install(unit, approach).map_err(JsValue::from)
+    }
+
+    pub fn control(&mut self, action: JsValue) -> Result<(), JsValue> {
+        let action =
+            serde_wasm_bindgen::from_value(action).map_err(|e| js_err("Invalid control", e))?;
+        self.0.control(action).map_err(JsValue::from)
+    }
+
     pub fn apply(&mut self, controls: JsValue) -> Result<(), JsValue> {
         let controls = serde_wasm_bindgen::from_value(controls)
             .map_err(|e| js_err("Malformed controls", e))?;

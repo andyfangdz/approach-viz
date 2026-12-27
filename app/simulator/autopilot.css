@@ -1,0 +1,472 @@
+.autopilot {
+  container-type: inline-size;
+  color: #c1cfe0;
+  font-size: 12px;
+}
+.ap-title,
+.gfc-status,
+.kap-lcd > div,
+.kap-modes,
+.kap-trim,
+.ap-dial,
+.ap-outer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ap-title {
+  margin-bottom: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ap-title strong {
+  letter-spacing: 0.11em;
+  color: #edf3fa;
+}
+.ap-title span:last-child {
+  margin-left: auto;
+}
+.autopilot summary {
+  cursor: pointer;
+  color: #93abbd;
+}
+.autopilot details p {
+  margin-top: 6px;
+  line-height: 1.5;
+}
+.autopilot .sim-fields {
+  align-items: end;
+}
+.autopilot .crs-auto {
+  padding: 9px 6px;
+}
+.ap-face {
+  position: relative;
+  margin: auto;
+  container-type: inline-size;
+  border-radius: 1.6cqw;
+  background: linear-gradient(150deg, #393a3c, #222326 55%, #292a2c);
+  border: 1px solid #09090a;
+  box-shadow:
+    inset 0 2px 3px #ffffff54,
+    inset 0 -3px 5px #0009,
+    0 3px 6px #0006;
+  font-family: Arial, sans-serif;
+  user-select: none;
+  color: #fff;
+}
+.ap-face:before,
+.gfc:after {
+  content: '';
+  position: absolute;
+  width: 1.75%;
+  aspect-ratio: 1;
+  background: radial-gradient(#050608 32%, #111 45%, #535356 78%);
+  border-radius: 50%;
+  left: 4%;
+  top: 48%;
+  box-shadow: 0 1px 1px #ffffff2b;
+}
+.gfc:after {
+  left: auto;
+  right: 4%;
+}
+.autopilot .ap-face button {
+  padding: 0;
+  font:
+    bold max(9px, 2.1cqw) Arial,
+    sans-serif;
+  border-radius: 0.6cqw;
+  border: 1px solid #070809;
+  box-shadow:
+    0 1px 2px #0008,
+    inset 0 1px 2px #fff6,
+    inset 0 -2px 2px #0006;
+  touch-action: manipulation;
+}
+.autopilot .ap-face button:hover {
+  filter: brightness(1.23);
+  outline: 1px solid #76deff;
+}
+.autopilot .ap-face button:active {
+  transform: translateY(1px);
+  filter: brightness(0.87);
+}
+.kap {
+  aspect-ratio: 3.87;
+  max-width: 650px;
+}
+.kap .ap-key {
+  background: linear-gradient(#fff, #b8b9b7);
+  color: #0f1112;
+  width: 7.5%;
+  height: 17%;
+}
+.kap .k-AP,
+.kap .k-ARM,
+.kap .k-BARO {
+  position: absolute;
+}
+.kap .k-AP {
+  left: 3%;
+  bottom: 10%;
+}
+.kap .k-ARM,
+.kap .k-BARO {
+  top: 9%;
+  right: 12.5%;
+}
+.kap .k-BARO {
+  right: 2.8%;
+  width: 8.6%;
+}
+.kap-modes {
+  position: absolute;
+  left: 19%;
+  bottom: 10%;
+  width: 53%;
+  height: 17%;
+}
+.kap-modes .ap-key {
+  width: 14%;
+  height: 100%;
+}
+.kap-trim {
+  position: absolute;
+  right: 17%;
+  bottom: 9%;
+  width: 8.5%;
+  height: 54%;
+  border: 1px solid #c1c2bf;
+  border-radius: 0.6cqw;
+  flex-direction: column;
+  padding: 1.4% 0.45%;
+}
+.kap-trim .ap-key {
+  width: 100%;
+  height: 40%;
+}
+.kap-lcd {
+  position: absolute;
+  left: 13%;
+  top: 8%;
+  width: 59%;
+  height: 57%;
+  border-radius: 0.7cqw;
+  background: linear-gradient(165deg, #211e1b, #100e0b 48%, #181411);
+  border: 2px solid #101010;
+  box-shadow:
+    0 1px 1px #fff4,
+    inset 0 2px 7px #000;
+  color: #ff9c39;
+  text-shadow: 0 0 0.9cqw #ef65008c;
+  font:
+    4cqw/1 'Courier New',
+    monospace;
+  padding: 1% 1.6%;
+}
+.kap-lcd > div {
+  height: 59%;
+  letter-spacing: 0.05em;
+}
+.kap-lcd strong {
+  font-size: 4.2cqw;
+  font-weight: normal;
+  min-width: 35%;
+  text-align: right;
+}
+.kap-lcd svg {
+  display: inline-block;
+  vertical-align: middle;
+  height: 4.7cqw;
+  margin-left: 0.5cqw;
+  transform: skewX(-5deg);
+  filter: drop-shadow(0 0 0.4cqw #ef650080);
+}
+.kap-lcd div + div {
+  height: 41%;
+  font-size: 2.21cqw;
+  letter-spacing: 0;
+}
+.kap-lcd span:nth-child(2) {
+  font-size: 0.7em;
+}
+.kap-lcd div + div span:nth-child(2) {
+  font-size: inherit;
+}
+.ap-dial {
+  border-radius: 50%;
+  aspect-ratio: 1;
+  width: 100%;
+  position: relative;
+  background: radial-gradient(
+    circle at 52% 53%,
+    #242528 18%,
+    #333437 57%,
+    #18191b 60%,
+    #484a4b 66%,
+    #151619 69%
+  );
+  box-shadow:
+    0 0.55cqw 0.7cqw #000c,
+    inset 0 0.3cqw 0.35cqw #ffffff73;
+}
+.autopilot .ap-dial button {
+  height: 100%;
+  width: 33%;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #c6c7c7;
+  border-radius: 50%;
+  font-size: 2.5cqw;
+}
+.autopilot .ap-dial .ap-sync {
+  position: absolute;
+  left: 33%;
+  width: 34%;
+}
+.kap .ap-dial {
+  position: absolute;
+  right: 4.3%;
+  width: 9%;
+  top: 45%;
+  z-index: 1;
+}
+.ap-outer {
+  position: absolute;
+  inset: -24%;
+  border-radius: 50%;
+  background: repeating-conic-gradient(#191a1c 0deg 5deg, #313235 5deg 10deg);
+  z-index: -1;
+  box-shadow: 0 3px 4px #000;
+}
+.ap-outer:after {
+  content: '';
+  inset: 16%;
+  position: absolute;
+  background: radial-gradient(circle at 52% 40%, #3a3b3c, #151618);
+  box-shadow:
+    0 3px 4px #000,
+    inset 0 1px 2px #888;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.autopilot .ap-outer button {
+  width: 16%;
+  font-size: 2cqw;
+}
+.gfc-status {
+  max-width: 530px;
+  margin: 0 auto 5px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  background: #020608;
+  color: white;
+  font: bold clamp(11px, 2.45cqw, 15px) monospace;
+  gap: 4px;
+  min-height: 28px;
+}
+.gfc-status b {
+  color: #5bfe81;
+}
+.gfc-status em {
+  color: #ffce45;
+  font-style: normal;
+}
+.gfc {
+  aspect-ratio: 3.04;
+  max-width: 530px;
+  background:
+    linear-gradient(
+        90deg,
+        transparent 32%,
+        #ddd 32% 32.3%,
+        transparent 32.3% 55.6%,
+        #ddd 55.6% 55.9%,
+        transparent 55.9%
+      )
+      center/100% 91% no-repeat,
+    linear-gradient(150deg, #3b3c40, #1c1d1f 60%, #292a2c);
+}
+.gfc .ap-key {
+  position: absolute;
+  width: 9.2%;
+  height: 21%;
+  background: linear-gradient(#404145, #27282b 90%);
+  color: white;
+}
+.autopilot .gfc .ap-key {
+  border-radius: 1.2cqw;
+  font-weight: 500;
+}
+.gfc .k-AP,
+.gfc .k-FD {
+  left: 33.5%;
+}
+.gfc .k-LVL,
+.gfc .k-YD {
+  left: 46%;
+}
+.gfc .k-AP,
+.gfc .k-LVL {
+  top: 28%;
+}
+.gfc .k-AP:before,
+.gfc .k-LVL:before {
+  content: '';
+  position: absolute;
+  inset: 19% 14%;
+  border: 1px solid white;
+}
+.gfc .k-LVL:before {
+  border: 1.65cqw solid #52d0f7;
+  inset: 0;
+  border-radius: 1cqw;
+}
+.gfc .k-FD,
+.gfc .k-YD {
+  bottom: 21%;
+}
+.gfc .k-APR,
+.gfc .k-IAS {
+  top: 13%;
+}
+.gfc .k-NAV,
+.gfc .k-VNAV {
+  top: 43%;
+}
+.gfc .k-TRK,
+.gfc .k-HDG,
+.gfc .k-VS,
+.gfc .k-ALT {
+  bottom: 6%;
+}
+.gfc .k-APR,
+.gfc .k-NAV,
+.gfc .k-TRK {
+  left: 20.5%;
+}
+.gfc .k-IAS,
+.gfc .k-VNAV,
+.gfc .k-VS {
+  right: 20.5%;
+}
+.gfc .k-HDG {
+  left: 8%;
+}
+.gfc .k-ALT {
+  right: 8%;
+}
+.gfc-knob {
+  position: absolute;
+  top: 7%;
+  left: 6%;
+  width: 13%;
+  text-align: center;
+  font-size: 1.6cqw;
+  font-weight: bold;
+}
+.gfc-knob.alt {
+  left: auto;
+  right: 6%;
+}
+.gfc-knob .ap-dial {
+  margin: 0.75cqw 0;
+}
+.gfc-wheel {
+  position: absolute;
+  top: 21%;
+  left: 57%;
+  width: 10%;
+  height: 55%;
+}
+.gfc-wheel:before {
+  content: '';
+  position: absolute;
+  inset: 3% 4% 3% 45%;
+  border-radius: 16%;
+  background: repeating-linear-gradient(#343537 0 2%, #0c0c0c 2% 3%, #626367 3% 4%);
+  box-shadow:
+    inset 0 1cqw 1cqw black,
+    inset 0 -1cqw 1cqw black,
+    0 1px 1px #aaa;
+}
+.gfc-wheel:after {
+  content: '↕';
+  position: absolute;
+  top: 19%;
+  left: 4%;
+  font-size: 4.5cqw;
+  transform: scaleY(2);
+  pointer-events: none;
+}
+.autopilot .gfc-wheel .ap-key {
+  left: 0;
+  width: 100%;
+  height: 50%;
+  text-align: left;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: 1.95cqw;
+  display: flex;
+}
+.gfc-wheel .k-Up {
+  bottom: 0;
+  align-items: end;
+}
+.ap-flash,
+.ap-capture {
+  animation: ap-blink 1s step-start infinite;
+}
+@keyframes ap-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-flash,
+  .ap-capture {
+    animation: none;
+  }
+}
+@container (width<430px) {
+  .kap {
+    aspect-ratio: 3.15;
+  }
+  .gfc {
+    aspect-ratio: 2.65;
+  }
+  .autopilot .sim-fields {
+    gap: 4px;
+  }
+  .autopilot .sim-fields input {
+    padding: 6px 3px;
+    font-size: 14px;
+  }
+  .autopilot .sim-fields label {
+    font-size: 10px;
+  }
+}
+.playback {
+  padding-left: 36px;
+}
+.fd-cue {
+  color: #f5a1f8;
+  margin-bottom: 6px;
+}
+.autopilot .ap-face button:hover {
+  background-color: transparent;
+  color: white;
+}
+.autopilot .kap .ap-key:hover {
+  background: linear-gradient(#fff, #b8b9b7);
+  color: black;
+}
+.autopilot .gfc .ap-key:hover {
+  background: linear-gradient(#404145, #27282b);
+}
+.autopilot .gfc-wheel .ap-key:hover {
+  background: none;
+}

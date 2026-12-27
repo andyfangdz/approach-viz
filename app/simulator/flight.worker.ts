@@ -16,6 +16,7 @@ class FlightWorker {
     await ensureWasm();
     try {
       this.flight = new ProcedureFlight(input, input.altitudeFt, input.speedKt);
+      if (input.controller) this.flight.install(input.controller.unit, input.controller.approach);
     } catch (error) {
       throw new Error(String(error));
     }
@@ -38,10 +39,10 @@ class FlightWorker {
         if (!this.playback.running) this.stopTimer();
       }, 50);
     }
-    if ((command.type === 'apply' || command.type === 'toga') && !this.playback.completed) {
+    if ((command.type === 'control' || command.type === 'toga') && !this.playback.completed) {
       try {
         if (command.type === 'toga') flight.toga();
-        else flight.apply(command.controls);
+        else flight.control(command.action);
         this.inputError = undefined;
       } catch (error) {
         // Validation errors are thrown as strings by the binding. Traps are fatal.
