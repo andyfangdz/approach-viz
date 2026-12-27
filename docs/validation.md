@@ -37,7 +37,7 @@ Runtime integration tests are intentionally excluded from CI (see below).
 
 ## Committed WASM
 
-The browser WASM (`packages/approach-viz-core-wasm/`, `public/approach_viz_core_bg.wasm`) and the server WASM (`packages/approach-viz-server-wasm/`) are committed because Vercel builds have no Rust toolchain. `npm run build:wasm` and `npm run build:wasm:server` run `scripts/wasm/build.sh`, which builds with the rustc, wasm-pack and binaryen versions pinned in `scripts/wasm/toolchain.env` and remaps the cargo home and checkout paths out of panic strings. With those versions a build is byte-for-byte reproducible on any machine, and the script fails loudly when an installed version differs.
+The browser WASM (`packages/approach-viz-core-wasm/`, `public/approach_viz_core_bg.wasm`) and the server WASM (`packages/approach-viz-server-wasm/`) are committed because Vercel builds have no Rust toolchain. `npm run build:wasm` and `npm run build:wasm:server` run `scripts/wasm/build.sh`, which builds with the rustc, wasm-pack, prebuilt wasm-bindgen CLI and binaryen versions pinned in `scripts/wasm/toolchain.env` and remaps the cargo home and checkout paths out of panic strings. With those versions a build is byte-for-byte reproducible on any machine, and the script fails loudly when an installed version differs.
 
 `npm run check:wasm` rebuilds both and fails if the result differs from what is committed, so a Rust change cannot ship without its rebuilt WASM. After changing anything the WASM is built from, rebuild both and commit the output. To bump the toolchain, change `toolchain.env`, rebuild, and prove the new build equivalent (run `npm test` and the smoke tests on it), since every byte changes.
 

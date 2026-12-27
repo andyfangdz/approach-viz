@@ -31,6 +31,18 @@ wasm_pack_version="$(wasm-pack --version 2>/dev/null)" ||
 [[ "$wasm_pack_version" == "wasm-pack $WASM_PACK_VERSION" ]] ||
   fail "expected wasm-pack $WASM_PACK_VERSION, got: $wasm_pack_version (cargo install wasm-pack --locked --version $WASM_PACK_VERSION)"
 
+locked_bindgen="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+[[ "$locked_bindgen" == "$WASM_BINDGEN_VERSION" ]] ||
+  fail "Cargo.lock has wasm-bindgen $locked_bindgen but toolchain.env pins $WASM_BINDGEN_VERSION"
+# wasm-pack falls back to `cargo install wasm-bindgen-cli` when its download
+# fails, and that build embeds different producers metadata; require the
+# prebuilt release on PATH instead.
+bindgen_url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl.tar.gz"
+bindgen_version="$(wasm-bindgen --version 2>/dev/null)" ||
+  fail "put the prebuilt wasm-bindgen $WASM_BINDGEN_VERSION on PATH (from $bindgen_url or the matching release for your platform)"
+[[ "$bindgen_version" == "wasm-bindgen $WASM_BINDGEN_VERSION" ]] ||
+  fail "expected wasm-bindgen $WASM_BINDGEN_VERSION, got: $bindgen_version"
+
 # wasm-pack uses any wasm-opt on PATH before downloading its own.
 if wasm_opt="$(command -v wasm-opt)"; then
   wasm_opt_version="$("$wasm_opt" --version)"
