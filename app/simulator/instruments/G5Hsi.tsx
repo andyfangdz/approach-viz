@@ -6,10 +6,17 @@ import {
   type DisplayProps,
   GroundSpeed,
   magenta,
+  relative,
   VerticalScale
 } from './G5Display';
 
-function Rose() {
+function clearOfCourse(bearing: number, course?: number) {
+  if (course === undefined) return true;
+  const separation = Math.abs(relative(bearing - course));
+  return separation > 12 && separation < 168;
+}
+
+function Rose({ course }: { course?: number }) {
   return ticks(72).map((i) => (
     <g key={i} transform={rotate(i * 5)}>
       <path
@@ -17,7 +24,8 @@ function Rose() {
         strokeWidth={i % 2 ? 1.2 : 2}
         d={i % 2 ? 'M0 -103v7' : i % 6 ? 'M0 -103v11' : 'M0 -103v15'}
       />
-      {i % 6 === 0 && (
+      {/* Suppress a numeral under the course arrow or its reciprocal. */}
+      {i % 6 === 0 && clearOfCourse(i * 5, course) && (
         <text y="-70" fontSize={i % 18 ? 16 : 18}>
           {i % 18 ? i / 2 : ['N', 'E', 'S', 'W'][i / 18]}
         </text>
@@ -66,7 +74,7 @@ export function G5Hsi({ f, data }: DisplayProps) {
         {(validHeading || trackOnly) && (
           <>
             <g transform={rotate(-direction)}>
-              <Rose />
+              <Rose course={validHeading ? course : undefined} />
               {validHeading && (
                 <path
                   transform={rotate(c.headingDeg)}
@@ -107,7 +115,6 @@ export function G5Hsi({ f, data }: DisplayProps) {
       <VerticalScale data={data} hsi />
       {Number.isFinite(c.windKt) && Number.isFinite(c.windFromDeg) && (
         <>
-          {' '}
           <rect width="70" height="31" fill="black" stroke="#aaa" />
           {validHeading && (
             <path

@@ -124,7 +124,7 @@ function HeadingTape({ f, data }: DisplayProps) {
             />
           )}
           <path
-            transform={`translate(${Math.min(166, Math.max(2, x(f.controls.headingDeg)))} 0)`}
+            transform={`translate(${Math.min(158, Math.max(10, x(f.controls.headingDeg)))} 0)`}
             d="M-9 25V17H-4L0 21L4 17H9V25Z"
             fill={cyan}
             stroke="black"
@@ -167,7 +167,8 @@ function Horizon({ f }: Pick<DisplayProps, 'f'>) {
               <path d="M-400 0H400" stroke="white" strokeWidth="2" />
               {ticks(41).map((i) => {
                 const a = (i - 20) * 2.5;
-                const distance = Math.abs(a + attitude);
+                const offset = a + attitude;
+                const distance = Math.abs(offset);
                 if (!a || distance > 16) return null;
                 const w = a % 5 ? 8 : a % 10 ? 16 : 24;
                 return (
@@ -177,7 +178,9 @@ function Horizon({ f }: Pick<DisplayProps, 'f'>) {
                     opacity={clamp((17 - distance) / 5)}
                   >
                     <path d={`M-${w} 0H${w}`} stroke="white" strokeWidth={a % 5 ? 1 : 1.5} />
+                    {/* Leave the ladder line, but keep its numbers clear of the fixed chevrons. */}
                     {a % 10 === 0 &&
+                      (offset < -2 || offset > 9) &&
                       [-36, 36].map((x) => (
                         <text key={x} x={x} y="4" fontSize="12">
                           {Math.abs(a)}
@@ -231,8 +234,8 @@ function Horizon({ f }: Pick<DisplayProps, 'f'>) {
         >
           {[-1, 1].map((side) => (
             <g key={side} transform={`scale(${side} 1)`}>
-              <path fill={coupled ? magenta : 'none'} d="M0 0L60 11V21H49Z" />
-              {coupled && <path fill="#883b78" d="M60 11L51 21H60Z" />}
+              <path fill={coupled ? magenta : 'none'} d="M0 0L57 11V21H49Z" />
+              {coupled && <path fill="#883b78" d="M57 11L50 21H57Z" />}
             </g>
           ))}
         </g>
@@ -245,8 +248,8 @@ function Horizon({ f }: Pick<DisplayProps, 'f'>) {
           strokeWidth="1.4"
           strokeLinejoin="round"
         >
-          <path fill={yellow} d="M54 0L56 -3H81V3H56Z" />
-          <path fill="#82772d" stroke="none" d="M55 0H80V2H56Z" />
+          <path fill={yellow} d="M42 0L44 -3H57V3H44Z" />
+          <path fill="#82772d" stroke="none" d="M43 0H56V2H44Z" />
           <path fill={yellow} d="M0 0L50 25H34Z" />
           <path fill="#80792e" d="M0 0L34 25H22Z" />
         </g>

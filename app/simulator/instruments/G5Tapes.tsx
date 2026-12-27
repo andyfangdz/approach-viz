@@ -120,6 +120,11 @@ function Drum({
   );
 }
 
+// Keep whole labels between the fixed boxes and clear of the rolling drums.
+function visibleLabel(y: number, bottom: number) {
+  return y >= 44 && y <= bottom - 9 && Math.abs(y - 127) >= 23;
+}
+
 function SpeedTape({ f, trend }: { f: Update; trend: number }) {
   const y = (kt: number) => 127 + (f.speedKt - kt) * 4;
   const selected = f.controls.vertical === 'IAS' && f.panel ? f.panel.ias : f.controls.speedKt;
@@ -150,10 +155,12 @@ function SpeedTape({ f, trend }: { f: Update; trend: number }) {
         return (
           kt >= 30 && (
             <g key={i} transform={`translate(0 ${y(kt)})`} fill="#eee">
-              <path d="M56 -1h10v2H56ZM56 19h10v2H56Z" />
-              <text x="46" y="6" textAnchor="end" fontSize="17">
-                {kt}
-              </text>
+              <path d="M50 -1h9v2H50ZM54 19h5v2H54Z" />
+              {visibleLabel(y(kt), 220) && (
+                <text x="46" y="6" textAnchor="end" fontSize="17">
+                  {kt}
+                </text>
+              )}
             </g>
           )
         );
@@ -162,7 +169,7 @@ function SpeedTape({ f, trend }: { f: Update; trend: number }) {
         <path d={`M68 127V${y(f.speedKt + trend)}`} stroke={magenta} strokeWidth="4" />
       )}
       <path
-        transform={`translate(66 ${127 + 92 * clamp((y(selected) - 127) / 92)}) scale(-1 1)`}
+        transform={`translate(66 ${127 + 78 * clamp((y(selected) - 127) / 78)}) scale(-1 1)`}
         d="M0 -13H10V-6L4 0L10 6V13H0Z"
         stroke="black"
         fill={cyan}
@@ -205,7 +212,7 @@ function AltitudeTape({ f, history }: { f: Update; history: ReturnType<typeof sa
         return (
           <g key={i} transform={`translate(234 ${y(mark)})`} fill="#eee">
             <path stroke="#ddd" strokeWidth="2" d="M0 0h10M0 12h6M0 24h6M0 36h6M0 48h6" />
-            {Math.abs(mark - selected) > 24 && (
+            {visibleLabel(y(mark), bottom) && Math.abs(mark - selected) > 28 && (
               <text x="15" y="6" fontSize={mark >= 10000 ? 14 : 16} textAnchor="start">
                 {mark}
               </text>
@@ -220,9 +227,12 @@ function AltitudeTape({ f, history }: { f: Update; history: ReturnType<typeof sa
           strokeWidth="3"
         />
       )}
-      <g transform={`translate(234 ${Math.max(35, Math.min(bottom, y(selected)))})`} fill={cyan}>
+      <g
+        transform={`translate(234 ${Math.max(48, Math.min(bottom - 14, y(selected)))})`}
+        fill={cyan}
+      >
         <path d="M0 -13H10V-6L4 0L10 6V13H0Z" stroke="black" />
-        {y(selected) > 42 && y(selected) < bottom - 7 && (
+        {visibleLabel(y(selected), bottom) && (
           <text x="15" y="6" textAnchor="start" fontSize={selected >= 10000 ? 14 : 16}>
             {Math.round(selected)}
           </text>

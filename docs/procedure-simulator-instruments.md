@@ -58,4 +58,6 @@ The [controller snapshot](../crates/approach-viz-core/src/simulator/autopilot/mo
 
 ### Local visual checks
 
+At 1440 × 900, check KTEB I06-Z during LOC/GS capture at 70 KIAS. Compare `.tmp/sim-screens/final-glass-gfc500.png` and `.tmp/sim-screens/final-sixpack-kap140.png`. The GFC shows LOC, AP and GS with solid command bars. The KAP annunciates APR, AP and GS. The G5 omits labels obscured by the rolling drums, fixed reference boxes, chevrons or course pointer.
+
 Open `.tmp/sim-screens/index.html` for the figure pairs (`g5-manual-<figure>.png`) and KTEB I06-Z browser frames (`g5-manual-kteb-<state>-<width>.png`). The figure pairs use the actual SVG components with readings transcribed from the guide. Angles and offsets without numeric labels are estimated. Isolated receiver examples are identified separately. The five paired browser states use the live session at 1440 × 900 and 1280 × 720. The guide, comparison inputs and screenshots stay outside Git.

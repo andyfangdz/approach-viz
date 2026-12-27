@@ -452,7 +452,9 @@ test('G5 follows the GFC director, IAS bug and true airspeed from the shipped wo
     assert.match(markup, />ALTS</);
     flight.control('AP');
     flight.control({ TurnHeading: 20 });
-    assert.match(glass(flight), /Hand flight director/);
+    assert.match(glass(flight), /rotate\([1-9][^)]*\)" aria-label="Hand flight director"/);
+    flight.control({ TurnHeading: -40 });
+    assert.match(glass(flight), /rotate\(-[1-9][^)]*\)" aria-label="Hand flight director"/);
     flight.control('FD');
     assert.doesNotMatch(glass(flight), /flight director|>IAS 109</);
   } finally {
