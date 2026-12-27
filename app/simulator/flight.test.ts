@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { parseCIFP } from '@/lib/cifp/parser';
+import {
+  initSync,
+  ProcedureFlight
+} from '../../packages/approach-viz-core-wasm/approach_viz_core.js';
+import { Playback, type Start, type Update, type Instruments } from './flight';
+import { Session } from './session';
+
+const shipped = readFileSync(new URL('../../public/approach_viz_core_bg.wasm', import.meta.url));
+initSync({ module: shipped });
+
+function procedure(): Start {
+  const parsed = parseCIFP(
+    readFileSync(new URL('./__fixtures__/kteb-r06-y-261224.txt', import.meta.url), 'utf8')
+  );
+  const airport = parsed.airports.get('KTEB');
+  const approach = parsed.approaches.get('KTEB')?.find((a) => a.procedureId === 'R06-Y');
+  assert.ok(airport && approach);
+  return {
+    refLat: airport.lat,
+    refLon: airport.lon,
+    magVar: airport.magVar,
+    finalLegs: approach.finalLegs,
+    waypoints: [...parsed.waypoints.values()],
+    altitudeFt: 3000,
+    speedKt: 110
+  };
+}
+
+function initial(): Update {
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    const raw: Instruments & { pose: number[] } = flight.snapshot();
+    return { ...raw, pose: new Float64Array(raw.pose), running: false, rate: 1 };
+  } finally {
+    flight.free();
+  }
+}
+
+test('the public WASM sequences the KTEB final, removes guidance and completes exactly once', () => {
+  assert.deepEqual(
+    shipped,
+    readFileSync(
+      new URL('../../packages/approach-viz-core-wasm/approach_viz_core_bg.wasm', import.meta.url)
+    )
+  );
+  const flight = new ProcedureFlight(procedure(), 3000, 110);
+  try {
+    const first: Instruments = flight.snapshot();
+    assert.equal(first.controls.headingDeg, 60);
+    assert.equal(first.guidance?.fix, 'LEESY');
+    assert.equal(first.guidance.restriction, '≥1700 ft');
+    flight.apply({ ...first.controls, lateral: 'NAV', windFromDeg: 160, windKt: 15 });
+    let events = 0;
+    for (let i = 0; i < 4000; i++) if (flight.step()) events++;
+    const last: Instruments = flight.snapshot();
+    assert.equal(events, 1);
+    assert.equal(last.guidance, undefined);
+    assert.deepEqual(last.passed, ['LEESY', 'DANDY', 'TORBY']);
+    assert.deepEqual(last.findings, []);
+    assert.equal(flight.step(), false);
+    assert.deepEqual(flight.snapshot(), last);
+  } finally {
+    flight.free();
+  }
+});
+
+test('the WASM boundary rejects missing input and invalid bugs without corrupting the flight', () => {
+  const input = procedure();
+  assert.throws(
+    () => new ProcedureFlight({ ...input, waypoints: [] }, 3000, 110),
+    /Missing waypoint/
+  );
+  assert.throws(
+    () => new ProcedureFlight({ ...input, magVar: undefined }, 3000, 110),
+    /Malformed procedure/
+  );
+  const flight = new ProcedureFlight(input, 3000, 110);
+  try {
+    const before: Instruments = flight.snapshot();
+    assert.throws(() => flight.apply({ ...before.controls, headingDeg: NaN }), /Heading/);
+    assert.deepEqual(flight.snapshot(), before);
+  } finally {
+    flight.free();
+  }
+});
+
+test('fractional time survives pauses and rate changes, bounded after stalls', () => {
+  let steps = 0;
+  const playback = new Playback(() => {
+    steps++;
+    return false;
+  });
+  playback.command({ type: 'run' }, 0);
+  playback.advance(33);
+  playback.command({ type: 'pause' }, 75);
+  playback.advance(1000);
+  assert.equal(steps, 0);
+  playback.command({ type: 'run' }, 2000);
+  playback.command({ type: 'rate', rate: 0.5 }, 2015);
+  playback.advance(2035);
+  assert.equal(steps, 1);
+  playback.command({ type: 'rate', rate: 2 }, 2035);
+  playback.advance(7000);
+  assert.equal(steps, 6);
+  assert.throws(() => playback.command({ type: 'rate', rate: NaN }, 7000), /Unsupported/);
+});
+
+test('completion halts the current batch and later run commands', () => {
+  let steps = 0;
+  const playback = new Playback(() => ++steps === 3);
+  playback.command({ type: 'rate', rate: 10 }, 0);
+  playback.command({ type: 'run' }, 0);
+  playback.advance(200);
+  playback.command({ type: 'run' }, 400);
+  playback.advance(600);
+  assert.equal(steps, 3);
+  assert.equal(playback.completed, true);
+  assert.equal(playback.running, false);
+});
+
+test('reset discards superseded launches, and stale reads cannot undo pause or end', async () => {
+  const update = initial();
+  const old = Promise.withResolvers<Update>();
+  const delayed = Promise.withResolvers<Update>();
+  let created = 0;
+  let disposed = 0;
+  const session = new Session(() => ({
+    start: () => (++created === 1 ? old.promise : Promise.resolve(update)),
+    command: async (command) =>
+      command.type === 'read' ? delayed.promise : { ...update, timeS: 2 },
+    dispose: () => {
+      disposed++;
+    }
+  }));
+  session.start(procedure());
+  session.start(procedure());
+  await Promise.resolve();
+  old.reject(new Error('late'));
+  await Promise.resolve();
+  assert.equal(session.read().update, update);
+  session.send({ type: 'read' });
+  session.send({ type: 'pause' });
+  await Promise.resolve();
+  delayed.resolve({ ...update, running: true });
+  await delayed.promise;
+  await Promise.resolve();
+  assert.equal(session.read().update?.timeS, 2);
+  assert.equal(session.read().update?.running, false);
+  session.send({ type: 'end' });
+  await Promise.resolve();
+  assert.equal(disposed, 2);
+  assert.equal(session.read().ended, true);
+  assert.equal(session.read().update?.timeS, 2);
+  session.clear();
+  assert.deepEqual(session.read(), {});
+});
+
+test('worker crashes while paused and failed RPCs clear the aircraft and dispose the worker', async () => {
+  const update = initial();
+  let crash = () => {};
+  let disposed = 0;
+  const session = new Session((onError) => {
+    crash = onError;
+    return {
+      start: async () => update,
+      command: async () => {
+        throw new Error('timeout');
+      },
+      dispose: () => {
+        disposed++;
+      }
+    };
+  });
+  session.start(procedure());
+  await Promise.resolve();
+  crash();
+  assert.equal(session.read().update, undefined);
+  assert.match(session.read().error ?? '', /worker failed/);
+  session.start(procedure());
+  await Promise.resolve();
+  session.send({ type: 'run' });
+  await Promise.resolve();
+  assert.equal(session.read().error, 'timeout');
+  assert.equal(session.read().update, undefined);
+  assert.equal(disposed, 2);
+});

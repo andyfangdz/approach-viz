@@ -308,7 +308,7 @@ function main() {
           airport.lat,
           airport.lon,
           Number.isFinite(airport.elevation) ? airport.elevation : 0,
-          Number.isFinite(airport.magVar) ? airport.magVar : 0
+          airport.magVar
         );
       }
 

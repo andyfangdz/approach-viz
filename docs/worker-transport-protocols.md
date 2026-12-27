@@ -4,6 +4,7 @@
 
 This document defines client <-> worker communication for:
 
+- Procedure simulation (`app/simulator/flight.worker.ts`)
 - Picker filtering (`app/app-client/filter.worker.ts`)
 - Approach-path compute (`app/scene/approach-path/approach.worker.ts`)
 - MRMS poll/decode/prepare (`app/scene/nexrad/nexrad.worker.ts`)
@@ -35,6 +36,7 @@ All workers use `Comlink.transfer()` to zero-copy transfer typed arrays (`ArrayB
 
 | Pipeline                                                                  | Transport                | Transferables                                                                    | Failure Policy                                     |
 | ------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Procedure simulator                                                       | Comlink proxy + transfer | Aircraft pose in a Float64Array, structured instruments and findings             | Clear flight and dispose worker on failure         |
 | Filter                                                                    | Comlink proxy            | No                                                                               | Dispose + recreate worker on failure               |
 | Approach altitude/path/hold                                               | Comlink proxy + transfer | Path tube (positions/normals/uvs/index), dashed polyline; structured hold points | Dispose + recreate worker on failure               |
 | MRMS `pollAndPrepare`                                                     | Comlink proxy + transfer | Volume payload, prepared volume, cross-section, echo-top SoA buffers             | Dispose + recreate worker on failure               |
@@ -45,6 +47,14 @@ All workers use `Comlink.transfer()` to zero-copy transfer typed arrays (`ArrayB
 | Scene geometry (terrain, elevation, airspace)                             | Comlink proxy + transfer | Mesh/index buffers, heightfield + page max, drape mesh, airspace buffers         | Dispose + recreate worker on failure               |
 | Label atlas `rasterize`                                                   | Comlink proxy + transfer | Premultiplied RGBA atlas + entry table                                           | Dispose + recreate worker on failure               |
 | HDR environment `decode`                                                  | Comlink proxy + transfer | Half-float texels                                                                | One-shot worker; failure retried on remount        |
+
+## Procedure Simulator
+
+Each [flight](procedure-simulator.md) owns one worker and one WASM `ProcedureFlight`. The worker receives the airport reference, magnetic variation, waypoint list, optional transition, final legs, starting altitude and speed in `start`. Its `command` method accepts run, pause, rate, apply, read and end. Updates carry structured controls, instruments, optional active guidance, passed fixes, findings and a transferred five-element `Float64Array` pose. No flight computation runs on the UI thread.
+
+A 50 ms worker timer accumulates 100 ms simulation steps, retaining the remainder across pauses and rate changes. Each callback consumes at most 250 ms of wall time. Commands first settle elapsed time at the old settings. The Rust completion flag stops the batch and timer immediately. Only commands request full snapshots. While running the client schedules the next read 150 ms after a reply.
+
+The client gives calls ten seconds and uses a monotonically increasing request number to discard superseded results. A rejected control edit leaves applied settings intact. Worker errors (including while paused), message failures and failed requests terminate the worker and clear its marker and session. End reads a final paused snapshot and frees WASM before disposal. Reset and selection changes terminate the old worker even if initialization is pending.
 
 ## Traffic Runtime Wire Format
 

@@ -1,6 +1,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const __wbg_procedureflight_free: (a: number, b: number) => void;
 export const __wbg_wasmtrafficstate_free: (a: number, b: number) => void;
 export const approach_path_build_geometry: (a: any) => [number, number, number];
 export const approach_path_build_hold_points: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
@@ -10,6 +11,10 @@ export const approach_path_resolve_altitudes: (a: any) => [number, number, numbe
 export const approach_path_resolve_hold_leg_length_nm: (a: number, b: number, c: number, d: number, e: number) => number;
 export const decode_and_prepare_echo_top: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const decode_and_prepare_mrms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
+export const procedureflight_apply: (a: number, b: any) => [number, number];
+export const procedureflight_new: (a: any, b: number, c: number) => [number, number, number];
+export const procedureflight_snapshot: (a: number) => [number, number, number];
+export const procedureflight_step: (a: number) => number;
 export const wasmtrafficstate_build_render_tracks: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
 export const wasmtrafficstate_merge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
 export const wasmtrafficstate_new: () => number;

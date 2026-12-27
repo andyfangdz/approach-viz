@@ -1,0 +1,10 @@
+SUSAP KTEBK6ATEB     0     069YHN40510037W074033900W012000008         1800018000C    MNAR    TETERBORO                     297282504
+SUSAP KTEBK6CDANDY K60    W     N40464811W074100548                       W0124     NAR           DANDY                    297432605
+SUSAP KTEBK6CLEESY K60    W     N40444369W074130753                       W0124     NAR           LEESY                    297552504
+SUSAP KTEBK6CTORBY K60    C     N40481199W074080257                       W0124     NAR           TORBY                    297692605
+SUSAP KTEBK6CVINGS K60    W     N40423679W074161291                       W0124     NAR           VINGS                    297732504
+SUSAP KTEBK6FR06-Y R      010VINGSK6PC0E  I    IF                                   02000     18000                 A JS   300232601
+SUSAP KTEBK6FR06-Y R      011LEESYK6PC0E    010TF                                 + 01700                           A JS   300242601
+SUSAP KTEBK6FR06-Y R      012DANDYK6PC0E    010TF                                   01300                           A JS   300252601
+SUSAP KTEBK6FR06-Y R      020TORBYK6PC1E  F 010TF                                 + 01300                 RW06  K6PGA JS   300262405
+SUSAP KTEBK6FR06-Y R      020TORBYK6PC2WALPV       N          ALNAV                                                   JS   300272405

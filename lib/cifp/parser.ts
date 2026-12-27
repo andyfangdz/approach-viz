@@ -116,6 +116,7 @@ const FIELD = {
   approachRfCenterFixAf: [50, 54],
   approachCourse: [70, 74],
   approachDistance: [74, 78],
+  approachAltitudeDescription: [82, 83],
   approachAltitude: [84, 89],
 
   // Procedure data continuation (Continuation 2 / application type W)
@@ -210,13 +211,22 @@ export function parseDMS(dms: string): number {
 }
 
 // Parse altitude from CIFP format
-function parseAltitude(alt: string): { value: number; constraint?: '+' | '-' | 'at' } | null {
+function parseAltitude(
+  alt: string,
+  description: string
+): { value: number; constraint: ApproachLeg['altitudeConstraint'] } | null {
   if (!alt || alt.trim() === '') return null;
 
   const trimmed = alt.trim();
-  const explicitConstraint = trimmed[0];
-  const constraint: '+' | '-' | 'at' =
-    explicitConstraint === '+' ? '+' : explicitConstraint === '-' ? '-' : 'at';
+  const explicitConstraint = description || trimmed[0];
+  const constraint =
+    explicitConstraint === 'B'
+      ? 'between'
+      : explicitConstraint === '+'
+        ? '+'
+        : explicitConstraint === '-'
+          ? '-'
+          : 'at';
 
   // Altitude fields can be either plain 5-digit values (e.g. 10000) or
   // signed values with spacing (e.g. "+ 8500"). Parse the numeric portion
@@ -232,28 +242,14 @@ function parseAltitude(alt: string): { value: number; constraint?: '+' | '-' | '
   };
 }
 
-function parseMagneticVariation(raw: string): number {
+function parseMagneticVariation(raw: string, airportId: string): number {
   const trimmed = raw.trim().toUpperCase();
-  if (!trimmed) {
-    return 0;
+  if (!trimmed) throw new Error(`Missing magnetic variation for ${airportId}`);
+  const match = /^([EW+-]?)(\d{3,4})$/.exec(trimmed);
+  if (!match || Number(match[2]) > 1800) {
+    throw new Error(`Invalid magnetic variation for ${airportId}: ${raw}`);
   }
-
-  const directionalMatch = trimmed.match(/^([EW])(\d{3,4})$/);
-  if (directionalMatch) {
-    const [, direction, digits] = directionalMatch;
-    const magnitude = parseInt(digits, 10) / 10;
-    if (Number.isFinite(magnitude)) {
-      return direction === 'W' ? -magnitude : magnitude;
-    }
-  }
-
-  const signedMatch = trimmed.match(/^([+-]?\d{3,4})$/);
-  if (signedMatch) {
-    const parsed = parseInt(signedMatch[1], 10) / 10;
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-
-  return 0;
+  return (Number(match[2]) / 10) * (match[1] === 'W' || match[1] === '-' ? -1 : 1);
 }
 
 interface ParsedLine {
@@ -294,6 +290,7 @@ interface ParsedApproachRecord {
   descriptor1: string;
   descriptor2: string;
   descriptor3: string;
+  altitudeDescription: string;
   altitudeText: string;
   course?: number;
   distance?: number;
@@ -353,6 +350,7 @@ function parseApproachRecord(line: string, airportId: string): ParsedApproachRec
     descriptor1,
     descriptor2,
     descriptor3,
+    altitudeDescription: trimmedField(line, FIELD.approachAltitudeDescription),
     altitudeText: sliceField(line, FIELD.approachAltitude),
     course,
     distance,
@@ -499,7 +497,11 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     }
 
     // Airport reference (subsection A), base continuation only.
-    if (subsectionCode === 'A' && sliceField(line, FIELD.continuationNumber) === '0') {
+    if (
+      sectionCode === 'P' &&
+      subsectionCode === 'A' &&
+      sliceField(line, FIELD.continuationNumber) === '0'
+    ) {
       const latStr = sliceField(line, FIELD.airportLat);
       const lonStr = sliceField(line, FIELD.airportLon);
       if (latStr.trim() && lonStr.trim()) {
@@ -509,14 +511,14 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
           lat: parseDMS(latStr),
           lon: parseDMS(lonStr),
           elevation: parseIntegerField(line, FIELD.airportElevation) ?? 0,
-          magVar: parseMagneticVariation(sliceField(line, FIELD.airportMagVar))
+          magVar: parseMagneticVariation(sliceField(line, FIELD.airportMagVar), airportId)
         });
       }
       continue;
     }
 
     // Terminal waypoints (subsection C).
-    if (subsectionCode === 'C') {
+    if (sectionCode === 'P' && subsectionCode === 'C') {
       const waypointId = trimmedField(line, FIELD.terminalWaypointId);
       const latStr = sliceField(line, FIELD.airportLat);
       const lonStr = sliceField(line, FIELD.airportLon);
@@ -534,7 +536,11 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     }
 
     // Runway threshold reference points (subsection G), base continuation only.
-    if (subsectionCode === 'G' && sliceField(line, FIELD.continuationNumber) === '0') {
+    if (
+      sectionCode === 'P' &&
+      subsectionCode === 'G' &&
+      sliceField(line, FIELD.continuationNumber) === '0'
+    ) {
       const runwayId = trimmedField(line, FIELD.runwayId);
       const latStr = sliceField(line, FIELD.runwayLat);
       const lonStr = sliceField(line, FIELD.runwayLon);
@@ -588,7 +594,7 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     if (!parsed) continue;
 
     const { line, airportId, subsectionCode } = parsed;
-    if (subsectionCode !== 'F') continue;
+    if (parsed.sectionCode !== 'P' || subsectionCode !== 'F') continue;
     if (airportFilter && airportId !== airportFilter) continue;
 
     const record = parseApproachRecord(line, airportId);
@@ -639,7 +645,7 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     const isFinalApproachFix = descriptor2 === 'F';
     // Missed approach indicator can appear in adjacent descriptor slots.
     const isMissedApproach = descriptor1 === 'M' || descriptor2 === 'M';
-    const altitude = parseAltitude(altitudeText);
+    const altitude = parseAltitude(altitudeText, record.altitudeDescription);
     const isHold = pathTerminator.startsWith('H');
     const isArcLeg = pathTerminator === 'RF' || pathTerminator === 'AF';
     const holdCourse = isHold ? course : undefined;

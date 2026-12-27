@@ -1,6 +1,15 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export class ProcedureFlight {
+    free(): void;
+    [Symbol.dispose](): void;
+    apply(controls: any): void;
+    constructor(input: any, altitude_ft: number, speed_kt: number);
+    snapshot(): any;
+    step(): boolean;
+}
+
 /**
  * Stateful traffic merge state held in WASM memory.
  *
@@ -101,6 +110,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_procedureflight_free: (a: number, b: number) => void;
     readonly __wbg_wasmtrafficstate_free: (a: number, b: number) => void;
     readonly approach_path_build_geometry: (a: any) => [number, number, number];
     readonly approach_path_build_hold_points: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
@@ -110,6 +120,10 @@ export interface InitOutput {
     readonly approach_path_resolve_hold_leg_length_nm: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly decode_and_prepare_echo_top: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly decode_and_prepare_mrms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
+    readonly procedureflight_apply: (a: number, b: any) => [number, number];
+    readonly procedureflight_new: (a: any, b: number, c: number) => [number, number, number];
+    readonly procedureflight_snapshot: (a: number) => [number, number, number];
+    readonly procedureflight_step: (a: number) => number;
     readonly wasmtrafficstate_build_render_tracks: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly wasmtrafficstate_merge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly wasmtrafficstate_new: () => number;

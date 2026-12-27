@@ -1,0 +1,244 @@
+.sim-launch,
+.sim-panel {
+  position: absolute;
+  z-index: 26;
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  background: rgba(16, 17, 34, 0.97);
+  font-family: inherit;
+  touch-action: pan-y;
+}
+.sim-launch {
+  top: calc(16px + var(--controls-overlay-offset, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  color: var(--accent);
+  border-color: var(--accent-deep);
+  cursor: pointer;
+  font-weight: 600;
+}
+.sim-panel {
+  right: 76px;
+  bottom: 20px;
+  width: min(374px, calc(100% - 40px));
+  max-height: calc(100% - 38px - var(--controls-overlay-offset, 0px));
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  scrollbar-width: thin;
+}
+.main-content:has(.sim-panel) :is(.info-panel, .info-panel-fab) {
+  display: none;
+}
+.sim-panel :is(form, p, .sim-row, .sim-debrief, .sim-fields, small, .sim-apply) {
+  margin-top: 9px;
+}
+.sim-panel .sim-row:first-child {
+  margin-top: 0;
+}
+.sim-panel p,
+.sim-panel small,
+.sim-fields label {
+  color: #bbc2d9;
+}
+.sim-panel small {
+  display: block;
+  text-align: center;
+}
+.sim-panel .sim-route,
+.sim-panel .sim-row > strong {
+  color: var(--accent);
+}
+.sim-panel .sim-route {
+  overflow-wrap: anywhere;
+}
+.sim-panel [role='alert'],
+.sim-debrief b {
+  color: #ffcd83;
+}
+.sim-row,
+.sim-fields,
+.sim-modes,
+.sim-readings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sim-panel :is(button, select, input),
+.sim-modes label {
+  color: var(--text-primary);
+  background: #1d2038;
+  border: 1px solid #393f60;
+  font: inherit;
+  padding: 6px 9px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.sim-panel :is(button, select, .sim-modes label) {
+  cursor: pointer;
+}
+.sim-panel :is(button, select):hover,
+.sim-modes label:hover {
+  border-color: var(--accent);
+}
+.sim-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sim-panel .sim-primary,
+.sim-panel .sim-apply,
+.sim-launch:hover {
+  background: var(--accent);
+  color: #0c1921;
+  font-weight: 700;
+}
+.sim-apply,
+.sim-panel label select,
+.sim-panel .sim-fields input {
+  width: 100%;
+}
+.sim-fields label {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+}
+.sim-panel .sim-fields input {
+  font-size: 14px;
+  display: block;
+  margin-top: 3px;
+  padding: 6px;
+  user-select: text;
+}
+.sim-modes {
+  gap: 3px;
+}
+.sim-modes label {
+  position: relative;
+}
+.sim-modes input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.sim-modes label:has(:checked) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-deep);
+}
+.sim-modes label:focus-within {
+  outline: 2px solid white;
+}
+.sim-instruments,
+.sim-debrief {
+  border-radius: 8px;
+  background: #090b19;
+  padding: 10px;
+}
+.sim-instruments {
+  margin-top: 10px;
+  font:
+    12px/1.35 'JetBrains Mono',
+    monospace;
+}
+.sim-instruments svg {
+  width: 100%;
+  display: block;
+  margin-top: 4px;
+}
+.sim-instruments .sim-row svg {
+  width: 55%;
+  margin: 0;
+}
+.sim-readings {
+  text-align: center;
+  color: #afb8d0;
+  font-size: 10px;
+}
+.sim-readings strong {
+  display: block;
+  color: white;
+  font-size: 21px;
+}
+.sim-readings b {
+  color: #5ad6ff;
+  font-size: 11px;
+}
+.sim-debrief {
+  max-height: 135px;
+  overflow: auto;
+}
+.sim-debrief p {
+  font-size: 12px;
+  margin-top: 4px;
+}
+@media (max-width: 900px) {
+  .sim-launch {
+    top: calc(55px + var(--controls-overlay-offset, 0px));
+    left: 12px;
+    transform: none;
+  }
+  .sim-panel {
+    right: auto;
+    left: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: min(374px, calc(100% - 20px));
+    max-height: 62%;
+    padding: 10px;
+  }
+  .sim-panel .sim-fields input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 370px) {
+  .sim-panel :is(button, .sim-modes label) {
+    padding: 6px;
+  }
+  .sim-instruments {
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 901px) {
+  .main-content:has(.sim-panel) .scene-viewport {
+    right: 385px;
+  }
+  .main-content:has(.sim-panel) :is(.layers-panel, .options-panel) {
+    right: 465px;
+  }
+}
+@media (max-height: 820px) {
+  .sim-panel {
+    padding: 10px;
+    bottom: 8px;
+  }
+  .sim-panel :is(form, p, .sim-row, .sim-debrief, .sim-fields, small, .sim-apply) {
+    margin-top: 5px;
+  }
+  .sim-instruments {
+    padding: 6px;
+    margin-top: 6px;
+  }
+  .sim-readings strong {
+    font-size: 18px;
+  }
+  .sim-panel :is(button, select, .sim-modes label) {
+    padding: 4px 8px;
+  }
+}
+@media (max-width: 900px) {
+  .main-content:has(.sim-panel) .scene-viewport {
+    bottom: 62%;
+  }
+  .main-content:has(.sim-panel[data-compact='true']) .scene-viewport {
+    bottom: min(300px, 62%);
+  }
+}

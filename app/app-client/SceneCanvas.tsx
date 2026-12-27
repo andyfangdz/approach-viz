@@ -10,6 +10,7 @@ import type {
 import { AirportMarker } from '@/app/scene/approach-path/AirportMarker';
 import { COLORS } from '@/app/scene/approach-path/constants';
 import { AirspaceVolumes } from '@/app/scene/AirspaceVolumes';
+import { Aircraft } from '../simulator/Aircraft';
 import { ApproachPath } from '@/app/scene/ApproachPath';
 import { ApproachPlateSurface } from '@/app/scene/ApproachPlateSurface';
 import { ChartMapSurface } from '@/app/scene/ChartMapSurface';
@@ -362,6 +363,7 @@ function AdaptiveDprController({ retinaRendering }: { retinaRendering: boolean }
 }
 
 export const SceneCanvas = memo(function SceneCanvas({
+  simulator,
   airport,
   sceneData,
   contextApproach,
@@ -637,6 +639,10 @@ export const SceneCanvas = memo(function SceneCanvas({
               applyEarthCurvatureCompensation={isTiledSurface}
             />
           ))}
+
+        {simulator && (
+          <Aircraft session={simulator} verticalScale={verticalScale} curved={isTiledSurface} />
+        )}
 
         {!isTracon && approachVisible && contextApproach && (
           <ApproachPath
