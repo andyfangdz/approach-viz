@@ -1,3 +1,5 @@
+import type { Session } from '../session';
+import { Cdi, DirectionalGyro } from './RadioIndicators';
 import type { ReactNode } from 'react';
 import type { Update } from '../flight';
 import { Hardware } from './Hardware';
@@ -47,7 +49,7 @@ function Gauge({ x, y, children }: { x: number; y: number; children: ReactNode }
       <circle r="89" fill="#111215" stroke="#030405" strokeWidth="4" />
       <circle r="84" fill="url(#dial)" stroke="#4b4d4c" />
       {children}
-      <circle r="84" fill="url(#lens)" />
+      <circle r="84" fill="url(#lens)" pointerEvents="none" />
     </g>
   );
 }
@@ -371,10 +373,18 @@ function MechanicalHsi({ f }: { f: Update }) {
   );
 }
 
-export function SixPack({ f }: { f: Update }) {
+export function SixPack({
+  f,
+  session,
+  dg = false
+}: {
+  f: Update;
+  session?: Session;
+  dg?: boolean;
+}) {
   return (
     <svg
-      viewBox="0 0 610 406"
+      viewBox={session ? '0 0 814 406' : '0 0 610 406'}
       textAnchor="middle"
       fill={ivory}
       fontSize="16"
@@ -411,11 +421,49 @@ export function SixPack({ f }: { f: Update }) {
         <Coordinator f={f} />
       </Gauge>
       <Gauge x={305} y={304}>
-        <MechanicalHsi f={f} />
+        {dg && session ? <DirectionalGyro f={f} session={session} /> : <MechanicalHsi f={f} />}
       </Gauge>
       <Gauge x={508} y={304}>
         <VerticalSpeed vs={f.vsFpm} />
       </Gauge>
+      {session && (
+        <>
+          {dg && (
+            <g transform="translate(711 102)">
+              <Cdi index={0} f={f} session={session} />
+            </g>
+          )}
+          <g transform={dg ? 'translate(711 304)' : 'translate(711 203)'}>
+            <Cdi index={1} f={f} session={session} />
+          </g>
+        </>
+      )}
+    </svg>
+  );
+}
+export function SecondCdi({ f, session }: { f: Update; session: Session }) {
+  return (
+    <svg
+      className="second-cdi"
+      viewBox="-102 -102 204 204"
+      textAnchor="middle"
+      color="white"
+      fill={ivory}
+      fontFamily="Arial,sans-serif"
+      fontWeight="600"
+    >
+      <Hardware />
+      <defs>
+        <radialGradient id="dial">
+          <stop stopColor="#202225" />
+          <stop offset="1" stopColor="#070809" />
+        </radialGradient>
+        <linearGradient id="lens">
+          <stop stopColor="#c7e3ff" stopOpacity=".09" />
+          <stop offset="1" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <Cdi index={1} f={f} session={session} />
     </svg>
   );
 }

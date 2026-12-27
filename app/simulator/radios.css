@@ -1,0 +1,263 @@
+.avionics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.second-cdi {
+  width: 31%;
+  max-width: 192px;
+}
+.radio-stack {
+  flex: 1;
+  min-width: 0;
+  user-select: none;
+  container-type: inline-size;
+}
+.kx-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 3px 0 4px;
+  font:
+    600 12px ui-monospace,
+    monospace;
+  color: #a6bac9;
+}
+.kx-strip strong {
+  color: #fff;
+}
+.kx-strip code {
+  font: bold 13px monospace;
+  color: #82e5cf;
+}
+.trainer .deck .kx-strip button {
+  font: 600 11px Arial;
+  padding: 3px 8px;
+}
+.kx {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 3.22;
+  border: 0.48cqw solid #111216;
+  border-radius: 1.2cqw;
+  background: url('./panel-grain.svg'), linear-gradient(108deg, #383941, #29292e 54%, #38393d);
+  box-shadow:
+    0 0.55cqw 0.95cqw #000b,
+    inset 0 0 0 0.29cqw #d6d7d1,
+    inset 0 0 1.3cqw #0008;
+  font:
+    bold 2.32cqw/1 Arial,
+    sans-serif;
+  color: #f5f3eb;
+}
+.kx::before {
+  content: '';
+  position: absolute;
+  inset: 1.4cqw 1.25cqw 51%;
+  background: linear-gradient(172deg, #1b1b25, #0c090b 80%);
+  box-shadow:
+    inset 0.2cqw 0.75cqw 1.2cqw black,
+    0 0.23cqw 0.16cqw #ffffff30;
+}
+.kx-half {
+  width: 50%;
+  position: relative;
+}
+.kx-window {
+  position: absolute;
+  inset: 1.4cqw 1.25cqw 51%;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  font:
+    500 5.1cqw/1 ui-monospace,
+    monospace;
+  letter-spacing: -0.14cqw;
+  font-variant-numeric: tabular-nums;
+  color: #ff914c;
+  text-shadow:
+    0 0 1.8cqw #f95413,
+    0 0 0.25cqw #ff6425;
+}
+.kx-frequency {
+  width: 47%;
+  position: relative;
+}
+.kx-frequency svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 0 0.8cqw #ff5300a6);
+}
+.kx-frequency .kap-dark {
+  opacity: 0.065;
+}
+.kx-frequency:has(input) {
+  color: #ffa565;
+  cursor: text;
+}
+.kx-frequency:has(input:focus) svg {
+  visibility: hidden;
+}
+.trainer .deck .kx-frequency input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: text;
+  color: transparent;
+  text-align: center;
+}
+.trainer .deck .kx-frequency input:focus {
+  color: #ffd2a8;
+  font-size: 4.55cqw;
+  outline: 1px solid #ffa565;
+}
+.kx-active,
+.kx-stby,
+.kx-legend,
+.kx-pull,
+.kx-fine {
+  position: absolute;
+  text-align: center;
+}
+.kx-active {
+  left: 6%;
+  top: 53%;
+}
+.kx-stby {
+  left: 50%;
+  top: 53%;
+}
+.kx-legend {
+  bottom: 5%;
+  left: 37%;
+  font-size: 2cqw;
+}
+.trainer .deck .kx button {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  touch-action: none;
+  font: inherit;
+}
+.trainer .deck .kx button:hover,
+.trainer .deck .encoder:hover {
+  filter: brightness(1.38);
+}
+.trainer .deck .kx button[aria-pressed='true'] {
+  color: #ffae59;
+  text-shadow: 0 0 1cqw #ff8224;
+}
+.trainer .deck .kx .kx-flip {
+  top: 64%;
+  left: 37%;
+  width: 15%;
+  height: 13%;
+  border-radius: 0.5cqw;
+  background: linear-gradient(#fff, #ccc);
+  color: #18191c;
+  box-shadow:
+    0 0 0 0.45cqw #0c0d10,
+    0 1cqw 1cqw #000b;
+  font: bold 5.8cqw/0.5 Arial;
+}
+.trainer .deck .encoder,
+.trainer .deck .kx .encoder {
+  display: grid;
+  place-items: center;
+  border-radius: 100%;
+  background:
+    radial-gradient(circle, #171719 49%, transparent 52%),
+    repeating-conic-gradient(#48494c 0 3deg, #19191b 4deg 9deg);
+  box-shadow:
+    inset 0 0 2px 1px #000,
+    0 1px 2px 1px #000a;
+  color: #f7f6e9;
+  padding: 0;
+  border: none;
+  aspect-ratio: 1;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.trainer .deck svg .encoder {
+  width: 34px;
+  height: 34px;
+  font: bold 8px Arial;
+  box-shadow:
+    0 0 0 1px #aaa,
+    inset 0 0 1px 2px #121214;
+}
+.trainer .deck svg .encoder span {
+  color: #f1ee72;
+}
+.trainer .deck .kx button:focus-visible,
+.trainer .deck .encoder:focus-visible {
+  outline: 2px solid #9ee9e2;
+}
+.kx-tuning {
+  position: absolute;
+  top: 50%;
+  left: 67%;
+  width: 24%;
+  aspect-ratio: 1;
+}
+.kx-outer {
+  width: 100%;
+  inset: 0;
+}
+.trainer .deck .kx .kx-inner,
+.trainer .deck .kx .kx-vol {
+  background: radial-gradient(at 37% 30%, #45454b, #242428 65%, #131316 80%);
+  box-shadow:
+    inset 0.15cqw 0.24cqw 0.6cqw #aaa7,
+    0 0.5cqw 0.8cqw 0.15cqw #050505;
+}
+.kx-inner {
+  width: 65%;
+  inset: 17.5%;
+}
+.kx-vol {
+  width: 13.5%;
+  left: 18%;
+  top: 66%;
+}
+.kx-vol i {
+  width: 0.52cqw;
+  height: 75%;
+  background: linear-gradient(#fff 42%, transparent 42%);
+}
+.trainer .deck .kx .kx-pull,
+.trainer .deck .kx .kx-fine {
+  font-size: 2.16cqw;
+}
+.kx-pull {
+  top: 71%;
+  left: 1%;
+  width: 17%;
+}
+.kx-fine {
+  width: 33%;
+  bottom: 2%;
+  right: 4%;
+}
+@media (max-width: 900px) {
+  .avionics {
+    max-width: 560px;
+    width: 100%;
+    margin: auto;
+  }
+  .kx-strip {
+    font-size: 10px;
+  }
+  .kx-strip code {
+    font-size: 10px;
+  }
+}

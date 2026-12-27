@@ -18,10 +18,12 @@ function receiverText(n: NonNullable<Update['needle']>) {
 export function Instruments({
   flight: f,
   glass,
+  dg,
   session
 }: {
   flight: Update;
   glass: boolean;
+  dg: boolean;
   session: Session;
 }) {
   const c = f.controls,
@@ -40,7 +42,7 @@ export function Instruments({
           {Math.round(f.vsFpm)} FPM
         </span>
       </div>
-      {glass ? <Glass f={f} session={session} /> : <SixPack f={f} />}
+      {glass ? <Glass f={f} session={session} /> : <SixPack f={f} session={session} dg={dg} />}
       {g && (
         <div className="sim-row">
           <b>

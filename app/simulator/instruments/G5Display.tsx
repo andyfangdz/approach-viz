@@ -32,7 +32,10 @@ export function displayData(f: Update) {
   const course = n?.courseDeg;
   const cdi = n?.deviation === undefined ? undefined : n.deviation / n.scale;
   const glide =
-    !f.missed && !f.waitingToga && f.service && source === f.panel?.radio
+    !f.missed &&
+    !f.waitingToga &&
+    f.service &&
+    (f.service === 'GS' ? source === 'LOC' : source === 'GPS')
       ? f.service === 'GS'
         ? 'GS'
         : 'GP'

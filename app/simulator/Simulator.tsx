@@ -3,7 +3,11 @@ import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react
 import type { Airport, Waypoint } from '@/lib/cifp/parser';
 import type { ApproachPlate, SerializedApproach } from '@/lib/types';
 import aircraft from '@/crates/approach-viz-core/src/simulator/aircraft.json';
-import { RATES, type Unit } from './flight';
+import { usePersistedOptions } from '@/app/app-client/hooks/use-persisted-options';
+import type { RadioData } from '@/lib/cifp/radios';
+import { Radios, mhz } from './Radios';
+import { SecondCdi } from './instruments/SixPack';
+import { RATES } from './flight';
 import { elapsed, Instruments } from './Instruments';
 import { Autopilot } from './Autopilot';
 import { Session } from './session';
@@ -37,11 +41,13 @@ function Field({
 
 export function Simulator({
   airport,
+  radioData,
   approach,
   waypoints,
   plate
 }: {
   airport: Airport;
+  radioData: RadioData;
   approach: SerializedApproach;
   waypoints: Waypoint[];
   plate: ApproachPlate | null;
@@ -52,10 +58,20 @@ export function Simulator({
     update: f,
     error
   } = useSyncExternalStore(session.subscribe, session.read, session.read);
-  const [glass, setGlass] = useState(false),
-    [gps, setGps] = useState(true),
+  const { simulator, updateOption } = usePersistedOptions();
+  const { glass, unit, dg, narrow } = simulator;
+  const equipment = (patch: Partial<typeof simulator>) => {
+    if (f && !f.waitingToga && ('glass' in patch || 'dg' in patch)) {
+      session.send({
+        type: 'control',
+        action: { Dg: (patch.dg ?? dg) && !(patch.glass ?? glass) }
+      });
+    }
+    updateOption('simulator', (current) => ({ ...current, ...patch }));
+  };
+  const [gps, setGps] = useState(true),
     [replay, setReplay] = useState(false);
-  const [unit, setUnit] = useState<Unit>('Kap140');
+
   const [flyMissed, setFlyMissed] = useState(true);
   const [transition, setTransition] = useState('');
   const selected = approach.transitions.find(([name]) => name === transition)?.[1];
@@ -85,13 +101,40 @@ export function Simulator({
               {f.running ? 'Running' : report ? 'Ended' : 'Paused'} · {elapsed(f.timeS)}
             </span>
           )}
+          {f && !report && (
+            <div className="sim-row playback">
+              <button
+                className="run"
+                onClick={() => session.send({ type: f.running ? 'pause' : 'run' })}
+              >
+                {f.running ? 'Pause' : 'Run'}
+              </button>
+              <select
+                aria-label="Playback speed"
+                value={f.rate}
+                onChange={(e) => session.send({ type: 'rate', rate: Number(e.target.value) })}
+              >
+                {RATES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}×
+                  </option>
+                ))}
+              </select>
+              <button onClick={() => session.send({ type: 'end' })}>End flight</button>
+            </div>
+          )}
           {!report && (
             <div>
+              {!glass && (
+                <button title="Change six-pack indicators" onClick={() => equipment({ dg: !dg })}>
+                  {dg ? 'DG + CDIs' : 'HSI'} ⇄
+                </button>
+              )}
               {['Six-pack', 'Glass'].map((name, i) => (
                 <button
                   key={name}
                   aria-pressed={glass === Boolean(i)}
-                  onClick={() => setGlass(Boolean(i))}
+                  onClick={() => equipment({ glass: Boolean(i) })}
                 >
                   {name}
                 </button>
@@ -109,6 +152,9 @@ export function Simulator({
               const data = new FormData(e.currentTarget);
               session.start({
                 lesson: true,
+                radioData,
+                narrow,
+                dg: dg && !glass,
                 approachType: approach.type,
                 procedureId: approach.procedureId,
                 minima: approach.minima ?? [],
@@ -137,18 +183,37 @@ export function Simulator({
                 <button
                   type="button"
                   aria-pressed={unit === 'Kap140'}
-                  onClick={() => setUnit('Kap140')}
+                  onClick={() => equipment({ unit: 'Kap140' })}
                 >
                   KAP 140
                 </button>
                 <button
                   type="button"
                   aria-pressed={unit === 'Gfc500'}
-                  onClick={() => setUnit('Gfc500')}
+                  onClick={() => equipment({ unit: 'Gfc500' })}
                 >
                   GFC 500
                 </button>
               </div>
+            </div>
+            <div className="sim-row">
+              <strong>Avionics</strong>
+              <select
+                aria-label="Six-pack indicators"
+                value={dg ? 'dg' : 'hsi'}
+                onChange={(e) => equipment({ dg: e.target.value === 'dg' })}
+              >
+                <option value="dg">DG + dual CDIs</option>
+                <option value="hsi">HSI + NAV 2 CDI</option>
+              </select>
+              <select
+                aria-label="Radio stack"
+                value={narrow ? '833' : '25'}
+                onChange={(e) => equipment({ narrow: e.target.value === '833' })}
+              >
+                <option value="25">Dual KX 155A · 25 kHz</option>
+                <option value="833">Dual KX 165A · 8.33 kHz</option>
+              </select>
             </div>
             <h2>
               {approach.chartName ?? approach.procedureId} ·{' '}
@@ -207,6 +272,10 @@ export function Simulator({
                 'No entry altitude in CIFP. Set the training altitude using the plate.'}
             </p>
             <p>
+              {dg &&
+                !glass &&
+                unit === 'Kap140' &&
+                'DG vectors: fly the heading, press HDG for ROL, arm APR, then set the bug to the front course. '}
               Start in HDG and ALT. Follow the clearance and manage published step-downs. For missed
               practice, select TOGA at the MAP and read back the go-around.
             </p>
@@ -222,8 +291,15 @@ export function Simulator({
               </h2>
               <p>
                 Lateral {report.lateral}/20 · Vertical {report.vertical}/20 · Altitude{' '}
-                {report.altitude}/10 · Readbacks {report.readback}/15 · Compliance{' '}
-                {report.compliance}/15 · Completion {report.complete ? 20 : 0}/20
+                {report.altitude}/10 ·{' '}
+                {report.log.length ? (
+                  <>
+                    Readbacks {report.readback}/15 · Compliance {report.compliance}/15
+                  </>
+                ) : (
+                  'ATC unavailable · scaled from 70'
+                )}{' '}
+                · Completion {report.complete ? 20 : 0}/20
               </p>
               <p>
                 Peak CDI {report.maxCdi === undefined ? '—' : Math.round(report.maxCdi * 100) + '%'}{' '}
@@ -300,8 +376,8 @@ export function Simulator({
               ))}
               <strong>Controller log</strong>
               {report.log.map((t) => (
-                <p key={t.timeS}>
-                  {elapsed(t.timeS)} · {t.message} ·{' '}
+                <p key={t.timeS + t.text}>
+                  {elapsed(t.timeS)} · {mhz(t.khz)} · {t.text} ·{' '}
                   {t.acknowledgedS === undefined ? 'No reply' : elapsed(t.acknowledgedS)} ·{' '}
                   {t.complied && !t.violation ? 'Complied' : 'Unmet'}
                 </p>
@@ -315,21 +391,24 @@ export function Simulator({
               <div className="radio sim-row">
                 <div>
                   <small>
-                    ATC · {elapsed(tx.timeS)}{' '}
+                    ATC {mhz(tx.khz)} · Sent {elapsed(tx.timeS)}{' '}
                     {tx.late
                       ? tx.acknowledgedS === undefined
                         ? '· Readback overdue'
-                        : '· Late readback'
+                        : '· Late reply at ' + elapsed(tx.acknowledgedS)
                       : ''}
                   </small>
-                  <p>{tx.message}</p>
-                  <details>
-                    <summary>Readback</summary>
-                    {tx.readback}
-                  </details>
-                  <p className="hint">
-                    <strong>Instructor</strong> · {tx.hint}
-                  </p>
+                  <p>{tx.text}</p>
+                  <div className="call-info">
+                    <details>
+                      <summary>Readback</summary>
+                      {tx.readback.text}
+                      {tx.checkIn && <p>{tx.checkIn.text}</p>}
+                    </details>
+                    <p className="hint">
+                      <strong>Instructor</strong> · {tx.hint}
+                    </p>
+                  </div>
                 </div>
                 <button
                   disabled={tx.acknowledgedS !== undefined}
@@ -337,9 +416,33 @@ export function Simulator({
                 >
                   {tx.acknowledgedS !== undefined ? 'Read back ✓' : 'Read back'}
                 </button>
+                {tx.checkIn && (
+                  <button
+                    title={tx.checkIn.text}
+                    onClick={() => session.send({ type: 'control', action: 'CheckIn' })}
+                  >
+                    Check in
+                  </button>
+                )}
               </div>
             )}
-            <Instruments session={session} flight={f} glass={glass} />
+            {!tx && (
+              <div className="radio sim-row">
+                {f.briefing ?? (
+                  <>
+                    No call received on selected COM
+                    <button onClick={() => session.send({ type: 'control', action: 'Repeat' })}>
+                      Say again
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <Instruments session={session} flight={f} glass={glass} dg={dg} />
+            <div className="avionics">
+              {glass && <SecondCdi f={f} session={session} />}
+              <Radios f={f} session={session} />
+            </div>
             {f.waitingToga ? (
               <button className="sim-apply" onClick={() => session.send({ type: 'toga' })}>
                 TOGA · Fly missed
@@ -352,26 +455,6 @@ export function Simulator({
                 {f.service === 'GS' ? 'GS' : 'GP'} unavailable · {f.gsError.replace(/^GS /, '')}
               </small>
             )}
-            <div className="sim-row playback">
-              <button
-                className="run"
-                onClick={() => session.send({ type: f.running ? 'pause' : 'run' })}
-              >
-                {f.running ? 'Pause' : 'Run'}
-              </button>
-              <select
-                aria-label="Playback speed"
-                value={f.rate}
-                onChange={(e) => session.send({ type: 'rate', rate: Number(e.target.value) })}
-              >
-                {RATES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}×
-                  </option>
-                ))}
-              </select>
-              <button onClick={() => session.send({ type: 'end' })}>End flight</button>
-            </div>
           </>
         )}
       </section>

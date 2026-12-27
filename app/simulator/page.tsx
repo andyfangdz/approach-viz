@@ -1,4 +1,5 @@
 import { loadSceneData } from '../actions-lib/scene-data';
+import { radioData } from './radio-data';
 import { Simulator } from './Simulator';
 
 export default async function SimulatorPage({
@@ -43,6 +44,7 @@ export default async function SimulatorPage({
       options.some((o) => o.procedureId === procedure) ? (
         <Simulator
           key={airport + procedure}
+          radioData={radioData(airport, data.airport.lat, current.runway)}
           airport={data.airport}
           approach={current}
           waypoints={data.waypoints}
