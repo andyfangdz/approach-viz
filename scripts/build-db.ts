@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { airportChannels } from '../lib/cifp/radios';
 import { parseCIFP } from '../lib/cifp/parser';
 import { selectMissingHistoricalApproachFallbacks } from '../lib/cifp/historical-approaches';
 import { parseDOF } from '../lib/dof/parser';
@@ -219,6 +220,10 @@ function main() {
 
     CREATE VIRTUAL TABLE airport_rtree USING rtree(id, min_lat, max_lat, min_lon, max_lon);
 
+    CREATE TABLE nav_stations (lat REAL NOT NULL, data_json TEXT NOT NULL);
+    CREATE INDEX nav_by_lat ON nav_stations(lat);
+    CREATE TABLE com_channels (airport_id TEXT PRIMARY KEY, data_json TEXT NOT NULL);
+
     CREATE TABLE navaids (
       ident TEXT NOT NULL,
       name TEXT NOT NULL,
@@ -297,7 +302,16 @@ function main() {
       'INSERT INTO airport_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?, ?, ?, ?, ?)'
     );
 
+    const channels = airportChannels(
+      fs.readFileSync(path.join(DATA_DIR, 'nasr', 'APT_BASE.csv'), 'latin1'),
+      fs.readFileSync(path.join(DATA_DIR, 'nasr', 'FRQ.csv'), 'latin1'),
+      cifpCycle
+    );
+    const insertNav = db.prepare('INSERT INTO nav_stations VALUES (?,?)');
+    const insertCom = db.prepare('INSERT INTO com_channels VALUES (?,?)');
     const insertCifpData = db.transaction(() => {
+      for (const station of parsed.stations) insertNav.run(station.lat, JSON.stringify(station));
+      for (const [id, list] of channels) insertCom.run(id, JSON.stringify(list));
       for (const airport of parsed.airports.values()) {
         if (!Number.isFinite(airport.lat) || !Number.isFinite(airport.lon)) {
           continue;

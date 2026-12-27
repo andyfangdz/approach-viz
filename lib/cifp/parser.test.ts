@@ -344,3 +344,28 @@ test('missed restrictions reject unknown descriptors and keep dangling signs for
   assert.equal(legs?.[2].altitude, undefined);
   assert.equal(legs?.[2].altitudeConstraint, '+');
 });
+
+test('NASR matches the serviced airport and excludes UHF and NAV-band ATIS', async () => {
+  const { airportChannels } = await import('./radios');
+  const airports = 'EFF_DATE,ARPT_ID,ICAO_ID\n2026/12/24,TEB,KTEB';
+  const rows =
+    'EFF_DATE,SERVICED_FACILITY,FREQ,FREQ_USE,SECTORIZATION,TOWER_OR_COMM_CALL,PRIMARY_APPROACH_RADIO_CALL\n' +
+    ['127.6,APCH/P', '379.9,APCH/P DEP/P', '119.5,LCL/P', '114.2,D-ATIS', '132.85,D-ATIS']
+      .map((entry) => '2026/12/24,TEB,' + entry + ',,TETERBORO,NEWARK')
+      .join('\n');
+  assert.deepEqual(
+    airportChannels(airports, rows, '261224')
+      .get('KTEB')
+      ?.map((c) => [c.name, c.khz]),
+    [
+      ['NEWARK', 127600],
+      ['TETERBORO', 119500],
+      ['TETERBORO', 132850]
+    ]
+  );
+  assert.throws(() => airportChannels(airports, rows, '261126'), /cycles/);
+  assert.throws(
+    () => airportChannels(airports, rows.replace('127.6', '127X6'), '261224'),
+    /frequency/
+  );
+});

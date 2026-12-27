@@ -47,6 +47,12 @@ export interface ApproachLeg {
 
 // ARINC 424 PI localizer or D VOR named by the final segment's recommended navaid.
 export interface NavStation {
+  khz: number;
+  gsAngle?: number;
+  gsLat?: number;
+  gsLon?: number;
+  gsElevationFt?: number;
+  vorClass?: string;
   ident: string;
   lat: number;
   lon: number;
@@ -83,6 +89,7 @@ export interface RunwayThreshold {
 }
 
 export interface CIFPData {
+  stations: import('./radios').RadioData['stations'];
   airports: Map<string, Airport>;
   waypoints: Map<string, Waypoint>;
   approaches: Map<string, Approach[]>;
@@ -484,12 +491,21 @@ function pushApproachLeg(approach: Approach, transitionId: string, leg: Approach
   approach.finalLegs.push(leg);
 }
 
+function navFrequency(line: string) {
+  const raw = line.slice(22, 27);
+  const khz = Number(raw) * 10;
+  if (!/^\d{5}$/.test(raw) || khz < 108000 || khz > 117950 || khz % 50)
+    throw new Error('Invalid CIFP NAV frequency ' + raw);
+  return khz;
+}
+
 export function parseCIFP(content: string, airportFilter?: string): CIFPData {
   const lines = content.split('\n');
   const localizers = new Map<string, NavStation>();
   const vors = new Map<string, Omit<NavStation, 'course'>>();
   const thresholdElevations = new Map<string, number>();
   const data: CIFPData = {
+    stations: [],
     airports: new Map(),
     waypoints: new Map(),
     approaches: new Map(),
@@ -549,11 +565,30 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
       ) {
         throw new Error('Invalid CIFP localizer at ' + airportId);
       }
+      const gs = line.slice(87, 90).trim();
+      if (
+        gs &&
+        (!/^\d{3}$/.test(gs) ||
+          !isDmsLat(line.slice(55, 64)) ||
+          !isDmsLon(line.slice(64, 74)) ||
+          !/^[-\d]\d{4}$/.test(line.slice(97, 102)))
+      )
+        throw new Error('Invalid GS data at ' + airportId);
       localizers.set(airportId + ':' + ident, {
         ident,
         lat: parseDMS(line.slice(32, 41)),
         lon: parseDMS(line.slice(41, 51)),
         magVar: parseMagneticVariation(line.slice(90, 95), ident),
+        khz: navFrequency(line),
+        fieldElevationFt: data.airports.get(airportId)?.elevation,
+        ...(gs
+          ? {
+              gsAngle: Number(gs) / 100,
+              gsLat: parseDMS(line.slice(55, 64)),
+              gsLon: parseDMS(line.slice(64, 74)),
+              gsElevationFt: Number(line.slice(97, 102))
+            }
+          : {}),
         course: Number(course) / 10,
         widthDeg: Number(width) / 100
       });
@@ -626,6 +661,8 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
         if (sectionCode === 'D' && line[5] === ' ' && line[27] === 'V') {
           vors.set(line.slice(19, 21) + ':' + waypointId, {
             ident: waypointId,
+            khz: navFrequency(line),
+            vorClass: line[29],
             lat: parseDMS(latStr),
             lon: parseDMS(lonStr),
             magVar: parseMagneticVariation(line.slice(74, 79), waypointId)
@@ -649,6 +686,7 @@ export function parseCIFP(content: string, airportFilter?: string): CIFPData {
     }
   }
 
+  data.stations = [...localizers.values(), ...vors.values()];
   // Second pass: collect approach procedures.
   const legIndex = new Map<string, ApproachLeg>();
   // The MAP split is known only after sorting. Final-only descriptors (e.g. H
