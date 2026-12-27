@@ -238,6 +238,45 @@ async function waitForCanvas(
   return last;
 }
 
+/**
+ * Fraction of the neutral gray pixels in `before` (range rings and video maps
+ * on the scope) that are no longer gray in `after`. Moving traffic and data
+ * blocks barely change it; re-projecting the maps changes most of it.
+ */
+async function grayMovedFraction(page: Page, before: Buffer, after: Buffer): Promise<number> {
+  return page.evaluate(
+    async ([a, b]) => {
+      // Anonymous callbacks only: tsx wraps named functions in a helper the page lacks.
+      const [first, second] = await Promise.all(
+        [a, b].map(async (base64) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${base64}`;
+          await image.decode();
+          const canvas = new OffscreenCanvas(image.width, image.height);
+          const context = canvas.getContext('2d');
+          if (context === null) throw new Error('no 2D context');
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height).data;
+        })
+      );
+      if (first.length !== second.length) throw new Error('screenshot sizes differ');
+      // Inline gray test (same as PixelCounts.gray): see the note above on named functions.
+      let gray = 0;
+      let moved = 0;
+      for (let i = 0; i < first.length; i += 4) {
+        const max1 = Math.max(first[i], first[i + 1], first[i + 2]);
+        if (max1 <= 70 || max1 - Math.min(first[i], first[i + 1], first[i + 2]) >= 25) continue;
+        gray += 1;
+        const max2 = Math.max(second[i], second[i + 1], second[i + 2]);
+        if (max2 <= 70 || max2 - Math.min(second[i], second[i + 1], second[i + 2]) >= 25)
+          moved += 1;
+      }
+      return gray === 0 ? 0 : moved / gray;
+    },
+    [before.toString('base64'), after.toString('base64')]
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
@@ -250,6 +289,8 @@ interface Scenario {
 const MIN_PATH_PIXELS = 300;
 const MIN_SCOPE_GRAY_PIXELS = 2000;
 const MIN_LIT_FRACTION = 0.01;
+// Share of the 2D scope's gray map pixels that must move when it switches to 3D.
+const MIN_VIEW_CHANGE_FRACTION = 0.5;
 const litEnough = (counts: PixelCounts) =>
   counts.lit >= MIN_LIT_FRACTION * VIEWPORT.width * VIEWPORT.height;
 
@@ -292,10 +333,32 @@ const SCENARIOS: Scenario[] = [
     async run(page, baseUrl) {
       await page.goto(`${baseUrl}/?view=tracon-2d&tracon=N90`);
       await page.getByRole('toolbar', { name: 'STARS display controls' }).waitFor();
+      const scope = await waitForCanvas(
+        page,
+        'TRACON scope before switching to 3D',
+        (counts) => litEnough(counts) && counts.gray >= MIN_SCOPE_GRAY_PIXELS
+      );
       await page.getByRole('button', { name: /VIEW\s*3D/ }).click();
       await page.waitForURL(/view=tracon-3d/);
-      const frame = await waitForCanvas(page, 'TRACON 3D view', litEnough);
-      return frame.counts;
+      // The URL alone does not prove the canvas left the 2D scope: wait for
+      // the perspective view to redraw most of the frame.
+      const deadline = Date.now() + SCENE_TIMEOUT_MS;
+      for (;;) {
+        const frame = await waitForCanvas(page, 'TRACON 3D view', litEnough);
+        const changed = await grayMovedFraction(page, scope.png, frame.png);
+        if (changed >= MIN_VIEW_CHANGE_FRACTION) {
+          console.log(
+            `tracon-n90-3d: ${(changed * 100).toFixed(1)}% of the 2D scope's map pixels moved`
+          );
+          return frame.counts;
+        }
+        if (Date.now() > deadline) {
+          throw new Error(
+            `TRACON 3D view still matches the 2D scope after ${SCENE_TIMEOUT_MS / 1000} s (${(changed * 100).toFixed(1)}% of the map pixels moved)`
+          );
+        }
+        await page.waitForTimeout(1000);
+      }
     }
   }
 ];
@@ -311,11 +374,13 @@ async function main(): Promise<void> {
   const outDir = resolve(values.out ?? join(REPO_ROOT, '.tmp', 'app-smoke'));
   await mkdir(outDir, { recursive: true });
 
+  const executable = await findChromium(values.chromium);
   const server = values['base-url'] === undefined ? await startServer() : null;
   const baseUrl = values['base-url'] ?? server?.baseUrl ?? fail('no server');
-  const browser = await launchBrowser(await findChromium(values.chromium));
   const failures: string[] = [];
+  let browser: Browser | null = null;
   try {
+    browser = await launchBrowser(executable);
     for (const scenario of SCENARIOS) {
       const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
       const page = await context.newPage();
@@ -337,7 +402,7 @@ async function main(): Promise<void> {
       await context.close();
     }
   } finally {
-    await browser.close();
+    await browser?.close();
     server?.child.kill();
   }
   console.log(`screenshots in ${outDir}`);

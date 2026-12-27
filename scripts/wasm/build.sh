@@ -35,13 +35,28 @@ locked_bindgen="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^ver
 [[ "$locked_bindgen" == "$WASM_BINDGEN_VERSION" ]] ||
   fail "Cargo.lock has wasm-bindgen $locked_bindgen but toolchain.env pins $WASM_BINDGEN_VERSION"
 # wasm-pack falls back to `cargo install wasm-bindgen-cli` when its download
-# fails, and that build embeds different producers metadata; require the
-# prebuilt release on PATH instead.
-bindgen_url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl.tar.gz"
-bindgen_version="$(wasm-bindgen --version 2>/dev/null)" ||
-  fail "put the prebuilt wasm-bindgen $WASM_BINDGEN_VERSION on PATH (from $bindgen_url or the matching release for your platform)"
-[[ "$bindgen_version" == "wasm-bindgen $WASM_BINDGEN_VERSION" ]] ||
-  fail "expected wasm-bindgen $WASM_BINDGEN_VERSION, got: $bindgen_version"
+# fails, and a source build embeds different producers metadata than the
+# release binary. Fetch the release binary into .tmp/ and put it first on PATH,
+# so neither a cargo-installed CLI nor wasm-pack's own fallback is used.
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) bindgen_target=x86_64-unknown-linux-musl ;;
+  Linux-aarch64) bindgen_target=aarch64-unknown-linux-gnu ;;
+  Darwin-arm64) bindgen_target=aarch64-apple-darwin ;;
+  Darwin-x86_64) bindgen_target=x86_64-apple-darwin ;;
+  *) fail "no prebuilt wasm-bindgen release for $(uname -s)-$(uname -m)" ;;
+esac
+bindgen_dir="$PWD/.tmp/wasm-tools/wasm-bindgen-$WASM_BINDGEN_VERSION-$bindgen_target"
+if [[ ! -x "$bindgen_dir/wasm-bindgen" ]]; then
+  bindgen_url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/wasm-bindgen-$WASM_BINDGEN_VERSION-$bindgen_target.tar.gz"
+  mkdir -p "$bindgen_dir.partial"
+  curl -fsSL --retry 4 --retry-all-errors "$bindgen_url" | tar -xz -C "$bindgen_dir.partial" --strip-components=1 ||
+    fail "could not download $bindgen_url"
+  rm -rf "$bindgen_dir"
+  mv "$bindgen_dir.partial" "$bindgen_dir"
+fi
+export PATH="$bindgen_dir:$PATH"
+[[ "$(wasm-bindgen --version)" == "wasm-bindgen $WASM_BINDGEN_VERSION" ]] ||
+  fail "$bindgen_dir/wasm-bindgen is not version $WASM_BINDGEN_VERSION"
 
 # wasm-pack uses any wasm-opt on PATH before downloading its own.
 if wasm_opt="$(command -v wasm-opt)"; then
