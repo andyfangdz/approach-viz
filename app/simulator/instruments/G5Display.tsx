@@ -28,18 +28,15 @@ export function displayData(f: Update) {
   const validHeading = Number.isFinite(f.headingDeg);
   const trackOnly = !validHeading && Number.isFinite(f.trackDeg);
   const source = f.panel?.source ?? (c.lateral === 'LOC' ? 'LOC' : 'GPS');
-  const approach =
-    !f.waitingToga &&
-    !f.missed &&
-    (f.messageId === 2 || f.panel?.armed === 'APR' || f.panel?.coupled === 'APR');
-  const guidance = f.guidance;
-  const selected = f.panel?.course ?? guidance?.courseDeg;
-  const course = Number.isFinite(selected) ? selected : undefined;
-  const cdi =
-    guidance && Number.isFinite(guidance.xtkNm) && course !== undefined
-      ? guidance.xtkNm
+  const n = f.needle;
+  const course = n?.courseDeg;
+  const cdi = n?.deviation === undefined ? undefined : n.deviation / n.scale;
+  const glide =
+    !f.missed && !f.waitingToga && f.service && source === f.panel?.radio
+      ? f.service === 'GS'
+        ? 'GS'
+        : 'GP'
       : undefined;
-  const glide = !f.missed && !f.waitingToga ? f.panel?.glide : undefined;
   const deviation =
     glide && !f.gsError && Number.isFinite(f.deviationFt) ? f.deviationFt : undefined;
   return {
@@ -51,7 +48,7 @@ export function displayData(f: Update) {
     direction: validHeading ? f.headingDeg : trackOnly ? f.trackDeg : 0,
     drift: Math.atan2(across, along) / radians,
     gs: Math.hypot(across, along),
-    ...navAnnunciation(source, approach ? 'APR' : 'TERM'),
+    ...navAnnunciation(source, n?.phase),
     glide,
     noSignal: Boolean(glide && deviation === undefined)
   };

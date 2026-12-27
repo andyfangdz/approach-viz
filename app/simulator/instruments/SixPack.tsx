@@ -123,7 +123,7 @@ function Airspeed({ speed }: { speed: number }) {
   );
 }
 
-function Altimeter({ ft }: { ft: number }) {
+function Altimeter({ ft, setting }: { ft: number; setting: number }) {
   return (
     <>
       {ticks(50).map((i) => (
@@ -140,13 +140,6 @@ function Altimeter({ ft }: { ft: number }) {
         </text>
         <text x="20" y="-18">
           FEET
-        </text>
-        <rect x="20" y="-6" width="33" height="22" fill="#060607" stroke="#747371" />
-        <text x="36" y="3" fontSize="8">
-          STD
-        </text>
-        <text x="36" y="14">
-          29.92
         </text>
       </g>
       <path
@@ -165,6 +158,12 @@ function Altimeter({ ft }: { ft: number }) {
         stroke="#050505"
       />
       <Needle angle={ft * 0.36} />
+      <g aria-label="Altimeter setting inHg">
+        <rect x="21" y="-9" width="36" height="18" rx="2" fill="#060607" stroke="#98968f" />
+        <text x="39" y="4" fontSize="12">
+          {setting.toFixed(2)}
+        </text>
+      </g>
       <use href="#knob" transform="translate(-77 76) scale(.81)" />
     </>
   );
@@ -300,7 +299,7 @@ function VerticalSpeed({ vs }: { vs: number }) {
 }
 
 function MechanicalHsi({ f }: { f: Update }) {
-  const { guidance: g, deviationFt } = f;
+  const { needle: g, deviationFt } = f;
   return (
     <>
       <g transform={rotate(-f.headingDeg)} fontSize="14">
@@ -319,12 +318,29 @@ function MechanicalHsi({ f }: { f: Update }) {
         <g transform={rotate(g.courseDeg - f.headingDeg)}>
           <Dots spacing={15} size={2.6} />
           <path d="M0 -55L-8 -40H-2V-24H2V-40H8ZM-2 24H2V51H-2Z" fill="#ffda42" stroke="#251a01" />
-          <path
-            transform={`translate(${30 * horizontalDeflection(g.xtkNm)} 0)`}
-            d="M0 -22V22"
-            stroke="#ffda42"
-            strokeWidth="4"
-          />
+          {g.deviation !== undefined && (
+            <path
+              transform={`translate(${30 * horizontalDeflection(g.deviation / g.scale)} 0)`}
+              d="M0 -22V22"
+              stroke="#ffda42"
+              strokeWidth="4"
+            />
+          )}
+          {g.from !== undefined && (
+            <path
+              transform={g.from ? 'rotate(180)' : undefined}
+              d="M-6 -30L0 -37L6 -30Z"
+              fill={ivory}
+            />
+          )}
+        </g>
+      )}
+      {g?.flag && (
+        <g transform="translate(27 -29)">
+          <rect x="-13" y="-8" width="26" height="15" fill="#ae281e" />
+          <text y="3" fontSize="10">
+            NAV
+          </text>
         </g>
       )}
       {deviationFt !== undefined &&
@@ -389,7 +405,7 @@ export function SixPack({ f }: { f: Update }) {
         <Attitude f={f} />
       </Gauge>
       <Gauge x={508} y={102}>
-        <Altimeter ft={f.altitudeFt} />
+        <Altimeter setting={f.altimeter} ft={f.altitudeFt} />
       </Gauge>
       <Gauge x={102} y={304}>
         <Coordinator f={f} />

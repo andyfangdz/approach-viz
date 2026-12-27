@@ -1,8 +1,10 @@
-import type { ApproachLeg, Waypoint } from '@/lib/cifp/parser';
+import type { ApproachLeg, NavStation, Waypoint } from '@/lib/cifp/parser';
 
 export interface Transmission {
   timeS: number;
   message: string;
+  readback: string;
+  hint: string;
   acknowledgedS?: number;
   late: boolean;
   violation: boolean;
@@ -10,6 +12,7 @@ export interface Transmission {
 }
 export interface Report {
   score: number;
+  maxCdi?: number;
   maxXtkNm?: number;
   maxVerticalFt?: number;
   complete: boolean;
@@ -58,7 +61,8 @@ export type PanelKey =
   | 'Down'
   | 'SyncHeading'
   | 'SyncAltitude'
-  | 'AutoCourse';
+  | 'AutoCourse'
+  | 'ToggleSource';
 export type Action =
   | PanelKey
   | { Heading: number }
@@ -74,6 +78,7 @@ export interface Panel {
   ap: boolean;
   fd: boolean;
   yd: boolean;
+  radio: Panel['source'];
   source: 'LOC' | 'GPS' | 'VOR' | 'BC' | 'NAV';
   armed?: 'NAV' | 'APR' | 'REV';
   coupled?: 'NAV' | 'APR' | 'REV';
@@ -96,6 +101,10 @@ export interface Panel {
   trimFt: number;
 }
 export interface Start {
+  station?: NavStation;
+  procedureId?: string;
+  approachType?: string;
+  minima?: string[];
   controller?: { unit: Unit; approach: string };
   lesson?: boolean;
   missedLegs?: ApproachLeg[];
@@ -113,7 +122,7 @@ export interface Start {
 
 export interface Controls {
   lateral: 'LVL' | 'ROL' | 'TRK' | 'HDG' | 'NAV' | 'LOC';
-  vertical: 'PIT' | 'ALTS' | 'LVL' | 'IAS' | 'VNAV' | 'GP' | 'ALT' | 'VS' | 'GS';
+  vertical: 'PIT' | 'ALTS' | 'LVL' | 'IAS' | 'VNAV' | 'GP' | 'ALT' | 'VS' | 'GS' | 'PROFILE';
   headingDeg: number;
   altitudeFt: number;
   vsFpm: number;
@@ -124,6 +133,18 @@ export interface Controls {
 }
 
 export interface Instruments {
+  station?: string;
+  service?: string;
+  altimeter: number;
+  needle?: {
+    courseDeg: number;
+    deviation?: number;
+    scale: number;
+    from?: boolean;
+    flag?: string;
+    rangeNm?: number;
+    phase: string;
+  };
   panel?: Panel;
   director?: [number, number];
   deviationFt?: number;

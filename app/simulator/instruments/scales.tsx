@@ -16,7 +16,7 @@ export const turnRate = (f: Update) => Math.tan(f.bankDeg * radians) / turnFacto
 export const bankForRate = (kt: number, rate: number) => Math.atan(rate * turnFactor(kt)) / radians;
 export const standardRateBank = (kt: number) => bankForRate(kt, aircraft.standardRate);
 
-export const horizontalDeflection = (xtkNm: number) => -clamp(xtkNm);
+export const horizontalDeflection = (fraction: number) => -clamp(fraction);
 export const verticalDeflection = (deviationFt: number) => clamp(deviationFt / 150);
 
 export const { speeds, dialDegrees, standardRate } = aircraft;

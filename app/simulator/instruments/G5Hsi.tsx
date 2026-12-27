@@ -48,10 +48,9 @@ function Course({ f, data }: DisplayProps) {
         {cdi !== undefined && (
           <path transform={`translate(${50 * horizontalDeflection(cdi)} 0)`} d="M-3 -52H3V51H-3Z" />
         )}
-        {/* FA starts at its fix. A vector or an intercept has no station to flag. */}
-        {cdi !== undefined && !['VA', 'CA', 'VI', 'CI'].includes(f.guidance?.kind ?? '') && (
+        {cdi !== undefined && f.needle?.from !== undefined && (
           <path
-            transform={f.guidance?.kind === 'FA' ? 'rotate(180)' : undefined}
+            transform={f.needle?.from ? 'rotate(180)' : undefined}
             d="M0 -36L-11 -16L0 -21L11 -16Z"
           />
         )}
@@ -106,7 +105,7 @@ export function G5Hsi({ f, data }: DisplayProps) {
               {data.source}
             </text>
             <text x="32" y="-22" fontSize={data.phase.length > 4 ? 9 : 13}>
-              {data.phase}
+              {f.needle?.flag ? 'FLAG' : data.phase}
             </text>
           </g>
         )}

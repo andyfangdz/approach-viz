@@ -8,6 +8,13 @@ export function elapsed(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 }
 
+function receiverText(n: NonNullable<Update['needle']>) {
+  if (n.flag || n.deviation === undefined) return n.flag;
+  if (n.rangeNm === undefined)
+    return 'XTK ' + (Math.abs(n.deviation) < 0.005 ? 0 : n.deviation).toFixed(2) + ' NM';
+  return (Math.abs(n.deviation) < 0.05 ? 0 : n.deviation).toFixed(1) + '°';
+}
+
 export function Instruments({
   flight: f,
   glass,
@@ -18,7 +25,8 @@ export function Instruments({
   session: Session;
 }) {
   const c = f.controls,
-    g = f.guidance;
+    g = f.guidance,
+    n = f.needle;
   return (
     <div className={glass ? 'instruments glass' : 'instruments'}>
       <div className="sim-row">
@@ -39,8 +47,13 @@ export function Instruments({
             {g.kind} {g.fix} · {g.distanceNm.toFixed(1)} NM {g.restriction}
           </b>
           <span>
-            {f.deviationFt !== undefined && `GS ${Math.round(f.deviationFt)} ft · `}CRS{' '}
-            {heading(g.courseDeg)} · XTK {(Math.abs(g.xtkNm) < 0.005 ? 0 : g.xtkNm).toFixed(2)} NM
+            {f.deviationFt !== undefined &&
+              `${c.vertical === 'VNAV' ? 'VNAV' : f.service === 'GS' ? 'GS' : 'GP'} ${Math.round(f.deviationFt)} ft · `}
+            {n && (
+              <>
+                {f.panel?.source} {heading(n.courseDeg)} · {receiverText(n)}
+              </>
+            )}
           </span>
         </div>
       )}

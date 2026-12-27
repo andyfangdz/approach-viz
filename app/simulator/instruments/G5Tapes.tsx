@@ -308,7 +308,7 @@ export function G5Tapes({ f, data }: DisplayProps) {
       </g>
       <rect x="235" y="221" width="84" height="18" stroke={cyan} strokeWidth="2" fill="black" />
       <text x="275" y="237" fontSize="18" fill={cyan}>
-        29.92
+        {f.altimeter.toFixed(2)}
       </text>
       <text x="307" y="229" fontSize="9" fill={cyan}>
         i

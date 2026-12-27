@@ -444,7 +444,15 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
       <div className="ap-title">
         <strong>{kap ? 'KAP 140' : 'GFC 500'}</strong>
         <span>
-          {p.source} · {flight.missed ? `Assigned ${c.assignedFt} ft` : (p.glide ?? 'Lateral only')}
+          {p.radio !== 'GPS' && !flight.missed ? (
+            <button aria-label="Switch CDI source" onClick={() => send('ToggleSource')}>
+              CDI · {p.source}
+              {p.source !== 'GPS' && ' ' + flight.station} ⇄
+            </button>
+          ) : (
+            p.source
+          )}{' '}
+          · {flight.missed ? `Assigned ${c.assignedFt} ft` : (p.glide ?? 'Lateral only')}
         </span>
         <span>{kap ? 'UP/DN · VS or ALT trim' : 'IAS · Flight level change'}</span>
       </div>
@@ -455,18 +463,22 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
           value={c.headingDeg}
           change={(Heading) => send({ Heading })}
         />
-        <Setting
-          label="CRS °M"
-          value={p.course ?? Math.round(flight.guidance.courseDeg)}
-          change={(Course) => send({ Course })}
-        />
-        <button
-          className="crs-auto"
-          aria-pressed={p.course === undefined}
-          onClick={() => send('AutoCourse')}
-        >
-          Auto
-        </button>
+        {p.source !== 'GPS' && (
+          <>
+            <Setting
+              label="CRS °M"
+              value={flight.needle!.courseDeg}
+              change={(Course) => send({ Course })}
+            />
+            <button
+              className="crs-auto"
+              aria-pressed={p.course === undefined}
+              onClick={() => send('AutoCourse')}
+            >
+              Auto
+            </button>
+          </>
+        )}
         <Setting
           label="ALT SEL ft"
           value={c.altitudeFt}
@@ -501,8 +513,8 @@ export function Autopilot({ flight, session }: { flight: Update; session: Sessio
         </div>
         <p>
           Press Enter or leave a field to set it. Scroll a knob or click its sides. Shift for ×10.
-          Auto follows the route course. Power sets level-flight speed from {aircraft.minKias} to{' '}
-          {flight.maxKias} KIAS.
+          Auto sets the radio course. GPS follows the flight plan. Power sets level-flight speed
+          from {aircraft.minKias} to {flight.maxKias} KIAS.
         </p>
         <p>
           {kap

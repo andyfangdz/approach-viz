@@ -1,3 +1,4 @@
+import { SixPack } from './instruments/SixPack';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -29,6 +30,9 @@ function procedure(): Start {
   const approach = parsed.approaches.get('KTEB')?.find((a) => a.procedureId === 'R06-Y');
   assert.ok(airport && approach);
   return {
+    approachType: 'RNAV',
+    procedureId: 'R06-Y',
+    minima: ['LPV', 'LNAV'],
     refLat: airport.lat,
     refLon: airport.lon,
     magVar: airport.magVar,
@@ -222,25 +226,24 @@ test('worker crashes while paused and failed RPCs clear the aircraft and dispose
 });
 
 test('ATC deadlines, independent readbacks, vector compliance and recorded paths use simulation time', () => {
-  const flight = new ProcedureFlight({ ...procedure(), lesson: true }, 3000, 110);
+  const input = { ...procedure(), lesson: true };
+  assert.throws(() => new ProcedureFlight(input, 3000, 110), /at or below 2000 ft.*VINGS/);
+  const flight = new ProcedureFlight(input, 2000, 110);
   try {
     flight.acknowledge(0);
-    for (let i = 0; i < 250; i++) flight.step();
     const turn: Instruments = flight.snapshot();
-    assert.match(turn.transmission?.message ?? '', /080/);
+    assert.match(turn.transmission?.message ?? '', /turn right heading zero eight zero/);
     assert.equal(turn.controls.headingDeg, 60);
-    flight.acknowledge(1);
     flight.apply({ ...turn.controls, headingDeg: 80 });
-    for (let i = 0; i < 250; i++) flight.step();
-    flight.acknowledge(2);
+    for (let i = 0; i < 500; i++) flight.step();
     flight.apply({ ...turn.controls, lateral: 'NAV' });
     for (let i = 0; i < 6000 && !flight.step(); i++) {}
     const report = flight.report();
     assert.equal(report.complete, true);
-    assert.equal(report.score, 98); // DANDY crossing at 3000 ft.
+    assert.equal(report.score, 98); // DANDY crossing at 2000 ft.
     assert.equal(report.procedure.length, 4);
     assert.ok(report.track.length > 100);
-    assert.equal(report.log.length, 3);
+    assert.equal(report.log.length, 1);
   } finally {
     flight.free();
   }
@@ -258,7 +261,7 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
   const input = { ...procedure(), missedLegs, flyMissed: true };
   const missing = new ProcedureFlight(input, 2000, aircraft.approachKias);
   try {
-    assert.throws(() => missing.apply({ ...missing.snapshot().controls, vertical: 'GS' }), /TCH/);
+    assert.throws(() => missing.apply({ ...missing.snapshot().controls, vertical: 'GP' }), /TCH/);
   } finally {
     missing.free();
   }
@@ -271,12 +274,9 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
     assert.throws(() => flight.toga(), /MAP/);
     const initial = flight.snapshot().controls;
     flight.acknowledge(0);
-    for (let i = 0; i < 250; i++) flight.step();
-    flight.acknowledge(1);
     flight.apply({ ...initial, headingDeg: 80 });
-    for (let i = 0; i < 250; i++) flight.step();
-    flight.acknowledge(2);
-    flight.apply({ ...initial, lateral: 'NAV', vertical: 'GS' });
+    for (let i = 0; i < 500; i++) flight.step();
+    flight.apply({ ...initial, lateral: 'NAV', vertical: 'GP' });
     let entered = false;
     for (let i = 0; i < 30000; i++) {
       if (flight.step()) break;
@@ -285,7 +285,7 @@ test('sourced KTEB vertical guidance, missed clearance and terminating circuit t
       if (state.waitingToga) {
         assert.equal(state.passed.at(-1), 'RW06');
         assert.ok(Math.abs(state.altitudeFt - 58) < 20);
-        flight.acknowledge(3);
+        flight.acknowledge(state.messageId);
         flight.toga();
         assert.equal(flight.snapshot().controls.speedKt, 74);
       }
@@ -354,7 +354,18 @@ function ktebIls() {
     ]
   );
   // Same airport, fixes and runway as the R06-Y fixture for this cycle.
-  return { ...procedure(), finalLegs, missedLegs, flyMissed: true, lesson: true, tchFt: 53 };
+  return {
+    ...procedure(),
+    station: approach.station,
+    approachType: 'ILS',
+    procedureId: 'I06-Z',
+    minima: ['S-ILS 6'],
+    finalLegs,
+    missedLegs,
+    flyMissed: true,
+    lesson: true,
+    tchFt: 53
+  };
 }
 
 test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', () => {
@@ -364,21 +375,15 @@ test('KTEB I06-Z flies and grades the TEBLE ceiling before climbing to UBUCK', (
     try {
       const initial = flight.snapshot().controls;
       flight.acknowledge(0);
-      for (let i = 0; i < 250; i++) flight.step();
-      flight.acknowledge(1);
       flight.apply({ ...initial, headingDeg: 80 });
-      for (let i = 0; i < 250; i++) flight.step();
-      flight.acknowledge(2);
+      for (let i = 0; i < 500; i++) flight.step();
       flight.apply({ ...initial, lateral: 'LOC', vertical: 'GS' });
       const targets = new Map();
       for (let i = 0; i < 30000 && !flight.step(); i++) {
         if (i % 10 !== 0) continue;
         const state: Instruments = flight.snapshot();
         if (state.waitingToga) {
-          assert.match(
-            state.transmission?.message ?? '',
-            /1000 ft.*TEBLE ≤2000 ft.*UBUCK ≥3000 ft/
-          );
+          assert.match(state.transmission?.hint ?? '', /1000 ft.*TEBLE ≤2000 ft.*UBUCK ≥3000 ft/);
           flight.acknowledge(state.messageId);
           flight.toga();
         }
@@ -560,8 +565,8 @@ for (const unit of ['Kap140', 'Gfc500'] as const) {
           if (i % 10 === 0) {
             const s: Instruments = flight.snapshot();
             if (s.transmission?.acknowledgedS === undefined) flight.acknowledge(s.messageId);
-            if (i === 250) flight.control({ Heading: 80 });
-            if (i === 500) {
+            if (i === 0) flight.control({ Heading: 80 });
+            if (i === 100) {
               flight.control('APR');
               if (unit === 'Gfc500') {
                 flight.control({ Altitude: 1300 });
@@ -635,3 +640,69 @@ for (const unit of ['Kap140', 'Gfc500'] as const) {
     }
   });
 }
+
+test('KCDW LOC 22 from CIFP through both HSIs and Kollsman window', () => {
+  const raw = readFileSync(new URL('./__fixtures__/kcdw-l22-261224.txt', import.meta.url), 'utf8');
+  const parsed = parseCIFP(raw);
+  const airport = parsed.airports.get('KCDW')!;
+  const a = parsed.approaches.get('KCDW')![0];
+  assert.equal(a.station?.ident, 'ICDW');
+  assert.equal(a.station.course, 222.6);
+  assert.equal(a.station.widthDeg, 6);
+  assert.equal(a.missedLegs[0].thresholdElevationFt, 172);
+  assert.equal(a.missedLegs[0].verticalAngleDeg, 3.1);
+  assert.throws(() => parseCIFP(raw.replace('0600   W0130', '0X00   W0130')), /localizer/);
+  const input = {
+    ...a,
+    approachType: a.type,
+    lesson: true,
+    transition: a.transitions.get('APART'),
+    refLat: airport.lat,
+    refLon: airport.lon,
+    magVar: airport.magVar,
+    waypoints: [...parsed.waypoints.values()]
+  };
+  assert.equal(input.transition?.[0].entryMinimumFt, 3000);
+  assert.throws(() => new ProcedureFlight(input, 2400, 100), /Start at or above 3000/);
+  const f = new ProcedureFlight(input, 3000, 100);
+  try {
+    f.install('Kap140', 'LOC');
+    f.acknowledge(0);
+    f.control({ Course: 223 });
+    f.control({ Altitude: 2400 });
+    for (let i = 0; i < 1110; i++) {
+      if (i === 640) f.control({ Heading: 176 });
+      f.step();
+    }
+    const u = cockpitUpdate(f);
+    assert.equal(u.guidance?.fix, 'DOWDY');
+    assert.equal(u.needle?.flag, 'Outside LOC coverage');
+    assert.equal(u.needle?.rangeNm?.toFixed(1), '12.6');
+    assert.equal(displayData(u).cdi, undefined);
+    assert.equal(u.gsError, undefined);
+    assert.equal(u.deviationFt, undefined);
+    assert.match(glass(f), />FLAG</);
+    assert.doesNotMatch(glass(f), /NO GS|NO GP/);
+    const markup = renderToStaticMarkup(createElement(SixPack, { f: u }));
+    assert.match(markup, />NAV</);
+    assert.match(markup, />29.92</);
+    assert.doesNotMatch(markup, /STD/);
+    assert.ok(markup.indexOf('Altimeter setting') > markup.indexOf('>FEET<'));
+    f.control('ToggleSource');
+    const gps = cockpitUpdate(f);
+    assert.equal(displayData(gps).cdi, gps.guidance?.xtkNm);
+    assert.equal(gps.needle?.phase, 'TERM');
+    assert.equal(gps.needle?.scale, 1);
+  } finally {
+    f.free();
+  }
+});
+
+test('missing radio metadata cannot arm a synthetic localizer', () => {
+  const f = new ProcedureFlight({ ...ktebIls(), station: undefined }, 2000, 70);
+  try {
+    assert.throws(() => f.install('Kap140', 'ILS'), /station data/);
+  } finally {
+    f.free();
+  }
+});

@@ -40,12 +40,12 @@ Headless VS accepts −800 through +730 ft/min. Applying VS also checks directio
 
 ## Sweep on cycle 261224
 
-Run `node scripts/sweep-simulator.mjs`. The same 10,166 current procedures were tested before and after. Completion requires sequencing the missed through the hold. The original sweep counted violations only on stepped procedures. For the all-route comparison, both WASM builds were also scored over every restricted missed crossing, including repeated hold restrictions.
+This historical comparison predates the [receiver and chart matching changes](procedure-simulator.md#grading-and-verification). The same 10,166 current procedures were tested before and after. Completion requires sequencing the missed through the hold. The original sweep counted violations only on stepped procedures. For the all-route comparison, both WASM builds were also scored over every restricted missed crossing, including repeated hold restrictions.
 
 | Measure                          | Previous 110 kt, 1,200 ft/min | 172S 70 KIAS, then Vy |
 | -------------------------------- | ----------------------------: | --------------------: |
 | Completed                        |                         9,829 |                 9,744 |
-| With validated GS                |                         7,608 |                 7,562 |
+| With validated descent geometry  |                         7,608 |                 7,562 |
 | All restricted missed crossings  |                        28,881 |                28,646 |
 | All violations beyond 100 ft     |                            50 |                   180 |
 | Stepped procedures completed     |                         9,003 |                 8,941 |

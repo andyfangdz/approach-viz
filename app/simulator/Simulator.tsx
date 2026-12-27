@@ -23,7 +23,7 @@ function Field({
 }: {
   label: string;
   name: string;
-  value: number;
+  value: number | undefined;
   min: number;
   max: number;
 }) {
@@ -59,6 +59,8 @@ export function Simulator({
   const [flyMissed, setFlyMissed] = useState(true);
   const [transition, setTransition] = useState('');
   const selected = approach.transitions.find(([name]) => name === transition)?.[1];
+  const entry = (selected ?? approach.finalLegs)[0];
+  const entryAltitude = entry?.altitude ?? entry?.entryMinimumFt;
   const report = f?.report,
     tx = f?.transmission;
   useEffect(() => {
@@ -107,6 +109,10 @@ export function Simulator({
               const data = new FormData(e.currentTarget);
               session.start({
                 lesson: true,
+                approachType: approach.type,
+                procedureId: approach.procedureId,
+                minima: approach.minima ?? [],
+                station: approach.station,
                 controller: { unit, approach: approach.type },
                 refLat: airport.lat,
                 refLon: airport.lon,
@@ -144,7 +150,10 @@ export function Simulator({
                 </button>
               </div>
             </div>
-            <h2>Vectors to the {approach.type} approach</h2>
+            <h2>
+              {approach.chartName ?? approach.procedureId} ·{' '}
+              {transition ? 'Via ' + transition : 'Final'}
+            </h2>
             <select
               aria-label="Route"
               value={transition}
@@ -171,7 +180,7 @@ export function Simulator({
                 key={transition}
                 label="Initial ft MSL"
                 name="altitude"
-                value={(selected ?? approach.finalLegs)[0]?.altitude ?? 3000}
+                value={entryAltitude}
                 min={-1000}
                 max={maxAltitude}
               />
@@ -192,14 +201,14 @@ export function Simulator({
               Fly missed approach and one hold circuit
             </label>
             <p>
-              Acknowledge each simulated ATC call within 15 seconds. Set the autopilot separately
-              within 20 seconds. Pause to review or adjust your controls.
+              Read back each call within 15 simulation seconds. The instructor checks tracking and
+              power after 20 seconds. Pause to review your controls.{' '}
+              {entryAltitude === undefined &&
+                'No entry altitude in CIFP. Set the training altitude using the plate.'}
             </p>
             <p>
-              Start coupled in HDG and ALT. Select APR when cleared and manage step-downs until
-              vertical capture. At the MAP, acknowledge the missed clearance and select TOGA. Use a
-              slower rate near calls. Your score covers tracking, altitude, readbacks, compliance
-              and completion.
+              Start in HDG and ALT. Follow the clearance and manage published step-downs. For missed
+              practice, select TOGA at the MAP and read back the go-around.
             </p>
             <button className="sim-apply">Start paused</button>
           </form>
@@ -217,7 +226,8 @@ export function Simulator({
                 {report.compliance}/15 · Completion {report.complete ? 20 : 0}/20
               </p>
               <p>
-                Peak lateral error{' '}
+                Peak CDI {report.maxCdi === undefined ? '—' : Math.round(report.maxCdi * 100) + '%'}{' '}
+                · Peak lateral error{' '}
                 {report.maxXtkNm === undefined ? '—' : report.maxXtkNm.toFixed(2) + ' NM'} · Peak
                 vertical error{' '}
                 {report.maxVerticalFt === undefined
@@ -305,15 +315,27 @@ export function Simulator({
               <div className="radio sim-row">
                 <div>
                   <small>
-                    ATC · {elapsed(tx.timeS)} {tx.late ? '· LATE' : ''}
+                    ATC · {elapsed(tx.timeS)}{' '}
+                    {tx.late
+                      ? tx.acknowledgedS === undefined
+                        ? '· Readback overdue'
+                        : '· Late readback'
+                      : ''}
                   </small>
                   <p>{tx.message}</p>
+                  <details>
+                    <summary>Readback</summary>
+                    {tx.readback}
+                  </details>
+                  <p className="hint">
+                    <strong>Instructor</strong> · {tx.hint}
+                  </p>
                 </div>
                 <button
                   disabled={tx.acknowledgedS !== undefined}
                   onClick={() => session.send({ type: 'ack', index: f.messageId })}
                 >
-                  {tx.acknowledgedS !== undefined ? 'Read back' : 'Acknowledge'}
+                  {tx.acknowledgedS !== undefined ? 'Read back ✓' : 'Read back'}
                 </button>
               </div>
             )}
@@ -325,7 +347,11 @@ export function Simulator({
             ) : (
               <Autopilot session={session} flight={f} />
             )}
-            {f.gsError && <small>GS unavailable · {f.gsError}</small>}
+            {f.gsError && (
+              <small>
+                {f.service === 'GS' ? 'GS' : 'GP'} unavailable · {f.gsError.replace(/^GS /, '')}
+              </small>
+            )}
             <div className="sim-row playback">
               <button
                 className="run"
@@ -352,7 +378,7 @@ export function Simulator({
       <section className="charts">
         <div className="sim-row">
           <strong>
-            FAA · {plate?.cycle} / {plate?.plateFile}
+            FAA d-TPP · {plate?.cycle} / {plate?.plateFile}
           </strong>
           {report ? (
             <span>
