@@ -97,6 +97,16 @@ jobs:
       - name: Check committed WASM matches the Rust source
         run: bash scripts/wasm/check-committed.sh
 
+      - name: Upload the rebuilt WASM
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebuilt-wasm
+          path: |
+            packages/approach-viz-core-wasm
+            packages/approach-viz-server-wasm
+            public/approach_viz_core_bg.wasm
+
   app-smoke:
     # Opens the built app on current FAA data in headless Chrome: an approach
     # scene and the N90 TRACON scope in 2D and 3D.
