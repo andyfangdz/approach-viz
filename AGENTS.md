@@ -40,6 +40,8 @@
 | Live runtime integration        | `npm run test:integration:runtime`                                |
 | Raymarch volume GPU smoke       | `npm run test:smoke:volume`                                       |
 | Server WASM build (committed)   | `npm run build:wasm:server`                                       |
+| Committed WASM matches source   | `npm run check:wasm`                                              |
+| App browser smoke               | `npm run test:smoke:app`                                          |
 | Scan pack equivalence           | `cargo run --release -p approach-viz-runtime --example scan_pack` |
 
 `npm run build` refreshes source data. Use `npx next build` when validating against an already rebuilt local database. `npm test` includes parser, geometry, layers/options, MRMS, workers, routes, and database reference resolution; it does not run Rust or live-network tests.
@@ -48,7 +50,9 @@ Use the pinned Node 24 runtime with `better-sqlite3` 12.10.0. The previous 11.x 
 
 Anti-slop lint is also available as `npm run lint:anti-slop`. Its TypeScript plugin is loaded through `node --import tsx`; retain the pinned `git+https://` dependency/lockfile URL so CI can clone without SSH. Rules live in `.oxlintrc.json`.
 
-WASM builds require `wasm-pack`. If it uses a system `wasm-opt`, binaryen must be at least 117; binaryen 108 produces a broken externref artifact.
+WASM builds go through `scripts/wasm/build.sh`, which requires the exact rustc, `wasm-pack` and binaryen (`wasm-opt`) versions in `scripts/wasm/toolchain.env` so the committed WASM is reproducible byte for byte; CI's `wasm-artifacts` job (`npm run check:wasm`) rebuilds both packages and fails when they differ from the commit. Binaryen older than 117 produces a broken externref artifact. See [validation](docs/validation.md#committed-wasm).
+
+`npm run test:smoke:app` opens the built app (`next start` on the local database) in headless Chromium: the KSBS R32-Z approach scene and the N90 TRACON scope in 2D and 3D. It fails on page errors, console errors, same-origin error responses, or an unrendered canvas, and runs in CI's `app-smoke` job after `prepare-data`; live traffic/weather upstream failures are only warnings.
 
 `npm run test:smoke:volume` renders the real `NexradVolumeRaymarch` over the shipped WASM decoder in headless Chromium (SwiftShader WebGL2) against `fixtures/mrms/kmia-20260907-volume.avmr` and fails on shader errors, on budget coarsening, or on a broken terrain-occlusion invariant; `--live <lat>,<lon>` uses current weather and `APPROACHVIZ_CHROMIUM_PATH` picks the browser. Run it after changing the volume prepare pass, its WASM fields, or the raymarch shader; it is not part of CI or `npm test`. See [validation](docs/validation.md).
 

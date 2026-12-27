@@ -63,3 +63,75 @@ jobs:
 
       - name: Cargo test
         run: cargo test --workspace
+
+  wasm-artifacts:
+    # The committed WASM ships to Vercel (no Rust toolchain there), so it must be
+    # a rebuild of the Rust in this commit. Builds are reproducible with the
+    # toolchain pinned in scripts/wasm/toolchain.env.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install pinned WASM toolchain
+        run: |
+          source scripts/wasm/toolchain.env
+          rustup toolchain install "$WASM_RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/wasm-tools"
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-pack/releases/download/v$WASM_PACK_VERSION/wasm-pack-v$WASM_PACK_VERSION-x86_64-unknown-linux-musl.tar.gz" |
+            tar -xz -C "$RUNNER_TEMP/wasm-tools" --strip-components=1
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_$WASM_BINARYEN_VERSION/binaryen-version_$WASM_BINARYEN_VERSION-x86_64-linux.tar.gz" |
+            tar -xz -C "$RUNNER_TEMP/wasm-tools" --strip-components=2 "binaryen-version_$WASM_BINARYEN_VERSION/bin/wasm-opt"
+          echo "$RUNNER_TEMP/wasm-tools" >> "$GITHUB_PATH"
+
+      - name: Cache cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-wasm-cargo-${{ hashFiles('**/Cargo.lock', 'scripts/wasm/toolchain.env') }}
+
+      - name: Check committed WASM matches the Rust source
+        run: bash scripts/wasm/check-committed.sh
+
+  app-smoke:
+    # Opens the built app on current FAA data in headless Chrome: an approach
+    # scene and the N90 TRACON scope in 2D and 3D.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download FAA data and build the database
+        run: npm run prepare-data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Build
+        run: npm run build:sw && npx next build
+
+      - name: Open the app in headless Chrome
+        run: npm run test:smoke:app -- --out "$RUNNER_TEMP/app-smoke"
+        env:
+          APPROACHVIZ_CHROMIUM_PATH: /usr/bin/google-chrome
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-smoke-screenshots
+          path: ${{ runner.temp }}/app-smoke
+          if-no-files-found: ignore
